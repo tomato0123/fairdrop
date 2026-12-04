@@ -1,0 +1,29 @@
+{
+  "name": "fairdrop-me-poc",
+  "version": "0.1.0",
+  "private": true,
+  "description": "FairDrop x Meta Earth Platform & Technical Verification PoC",
+  "type": "module",
+  "scripts": {
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run",
+    "poc:smoke": "tsx poc/me-sdk-smoke-test/index.ts",
+    "poc:identity": "tsx poc/identity-query/index.ts",
+    "poc:lottery-verify": "tsx poc/lottery/verify-cli.ts",
+    "deploy:testnet": "tsx scripts/deploy-testnet.ts"
+  },
+  "dependencies": {
+    "dotenv": "^18.0.10",
+    "ethers": "^6.17.0",
+    "meta-earth-js-sdk": "file:vendor/meta-earth-js-sdk",
+    "solc": "^0.8.39"
+  },
+  "devDependencies": {
+    "@ethereumjs/evm": "^10.1.3",
+    "@types/node": "^26.6.11",
+    "tsx": "^4.23.15",
+    "typescript": "^7.0.2",
+    "vite": "^8.4.1",
+    "vitest": "^5.1.2"
+  }
+}

@@ -1,0 +1,11 @@
+{
+  "name": "meta-earth-js-sdk",
+  "version": "1.0.0",
+  "repository": "https://github.com/openmetaearth/meta-earth-js-sdk.git",
+  "commit": "a56f3e936396de8689c2fc8667ad7306765eee9f",
+  "branch": "master",
+  "installCommand": "npm install --legacy-peer-deps --prefix vendor/meta-earth-js-sdk",
+  "buildCommand": "npm run build --prefix vendor/meta-earth-js-sdk",
+  "verifiedAtUtc": "2026-12-04T20:41:11Z",
+  "notes": "Pinned per PRD v2.0 Section 17.1 because public npm registry returns ENOVERSIONS."
+}

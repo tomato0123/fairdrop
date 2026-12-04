@@ -1,0 +1,157 @@
+{
+  "timestampUtc": "2026-12-04T20:43:19.995Z",
+  "walletSummary": {
+    "ethMeAddress": "me1dvx5t5652k8546cjdzlqd05k8a0xcstukjc342",
+    "ethAddressType": "eth",
+    "publicKeyLengthHex": 128,
+    "converted0xAddress": "0x6b0d45d354558f4aeb1268be06be963f5e6c417c",
+    "roundTripMatches": true,
+    "pairedCosmosAddress": "me1kshvhnvcg8r4u3wx5vmw482rduqfm55gsz78ze",
+    "pairedCosmosAddressType": "cosmos",
+    "secretsRedacted": true
+  },
+  "balances": {
+    "hubBalance": [],
+    "hubBalanceError": null,
+    "evmBalanceWei": "0",
+    "evmBalanceError": null,
+    "hasGasForDeployment": false
+  },
+  "negativeLookups": {
+    "unboundMainLookup": {
+      "hasMeId": false,
+      "info": null
+    },
+    "unboundSubLookup": {
+      "hasMeId": false,
+      "info": null
+    },
+    "unboundDidLookup": {
+      "hasMeId": false,
+      "info": null
+    }
+  },
+  "chainDidDiscovery": {
+    "discoveryEndpointStatus": "HTTP 200 / 200",
+    "discoveredChainSampleCount": 60
+  },
+  "positiveLookups": [
+    {
+      "queriedDidRedacted": "67429...1402 (sha256:1a31632975e1)",
+      "hasMeId": true,
+      "returnedFieldsPresent": [
+        "did",
+        "address",
+        "pubkey",
+        "status",
+        "regionId",
+        "kycLevel",
+        "subAccount"
+      ],
+      "statusField": "DID_STATUS_ACTIVE",
+      "kycLevelField": "KYC_LEVEL_TWO",
+      "regionIdPresent": true,
+      "mainAddressRedacted": "me1kv...86h2 (sha256:f68808a4d76c)",
+      "subAccountPresent": false,
+      "subAccountRedacted": null,
+      "byAddressResolvedSameDid": true,
+      "bySubAccountResolvedSameDid": null,
+      "unifiedParticipantKeyMatches": null
+    },
+    {
+      "queriedDidRedacted": "67429...1416 (sha256:89bc09864ebf)",
+      "hasMeId": true,
+      "returnedFieldsPresent": [
+        "did",
+        "address",
+        "pubkey",
+        "status",
+        "regionId",
+        "kycLevel",
+        "subAccount"
+      ],
+      "statusField": "DID_STATUS_ACTIVE",
+      "kycLevelField": "KYC_LEVEL_TWO",
+      "regionIdPresent": true,
+      "mainAddressRedacted": "me17h...dgf4 (sha256:881c4a08cb9c)",
+      "subAccountPresent": false,
+      "subAccountRedacted": null,
+      "byAddressResolvedSameDid": true,
+      "bySubAccountResolvedSameDid": null,
+      "unifiedParticipantKeyMatches": null
+    },
+    {
+      "queriedDidRedacted": "17882...5702 (sha256:d5a615c4a985)",
+      "hasMeId": true,
+      "returnedFieldsPresent": [
+        "did",
+        "address",
+        "pubkey",
+        "status",
+        "regionId",
+        "kycLevel",
+        "subAccount"
+      ],
+      "statusField": "DID_STATUS_ACTIVE",
+      "kycLevelField": "KYC_LEVEL_TWO",
+      "regionIdPresent": true,
+      "mainAddressRedacted": "me1np...mxxc (sha256:97cb3b98a21d)",
+      "subAccountPresent": true,
+      "subAccountRedacted": "me1lf...0vcn (sha256:4089fd4f8cfb)",
+      "byAddressResolvedSameDid": true,
+      "bySubAccountResolvedSameDid": true,
+      "unifiedParticipantKeyMatches": true
+    },
+    {
+      "queriedDidRedacted": "17882...5701 (sha256:1fadb0db9741)",
+      "hasMeId": true,
+      "returnedFieldsPresent": [
+        "did",
+        "address",
+        "pubkey",
+        "status",
+        "regionId",
+        "kycLevel",
+        "subAccount"
+      ],
+      "statusField": "DID_STATUS_ACTIVE",
+      "kycLevelField": "KYC_LEVEL_TWO",
+      "regionIdPresent": true,
+      "mainAddressRedacted": "me1q6...nx5p (sha256:d52ecf4b326b)",
+      "subAccountPresent": true,
+      "subAccountRedacted": "me1ya...vyrc (sha256:4a9d38743b35)",
+      "byAddressResolvedSameDid": true,
+      "bySubAccountResolvedSameDid": true,
+      "unifiedParticipantKeyMatches": true
+    },
+    {
+      "queriedDidRedacted": "26120...4677 (sha256:fb353b44c62c)",
+      "hasMeId": true,
+      "returnedFieldsPresent": [
+        "did",
+        "address",
+        "pubkey",
+        "status",
+        "regionId",
+        "kycLevel",
+        "subAccount"
+      ],
+      "statusField": "DID_STATUS_ACTIVE",
+      "kycLevelField": "KYC_LEVEL_TWO",
+      "regionIdPresent": true,
+      "mainAddressRedacted": "me1ff...9dn6 (sha256:1d0996afbd63)",
+      "subAccountPresent": true,
+      "subAccountRedacted": "me1cf...h2ds (sha256:661afd31b6e2)",
+      "byAddressResolvedSameDid": true,
+      "bySubAccountResolvedSameDid": true,
+      "unifiedParticipantKeyMatches": true
+    }
+  ],
+  "errorHandling": {
+    "emptyAddressThrew": true,
+    "malformedAddressOutcome": {
+      "threw": true,
+      "error": "invalid address: decoding bech32 failed: invalid separator index -1"
+    }
+  }
+}

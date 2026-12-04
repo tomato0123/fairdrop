@@ -1,0 +1,119 @@
+{
+  "timestampUtc": "2026-12-04T20:41:11.578Z",
+  "nodeVersion": "v24.22.1",
+  "sdkMeta": {
+    "version": "1.0.0",
+    "network": "testnet",
+    "environment": "unknown",
+    "initialized": true,
+    "config": {
+      "timeout": 15000,
+      "debug": true,
+      "network": "testnet",
+      "layer": "hub",
+      "evmRpcUrl": "http://118.175.0.249:8545",
+      "evmChainId": 400
+    }
+  },
+  "sdkHub": {
+    "nodeVersionOk": true,
+    "nodeVersion": {
+      "jsonrpc": "2.0",
+      "id": -1,
+      "result": {
+        "response": {
+          "data": "mechain",
+          "version": "v2.0.18-8-g11ff9c02",
+          "app_version": "7",
+          "last_block_height": "5673695",
+          "last_block_app_hash": "zl8xygW80l4EuPhXAVwECfq9LhKvimEyahlNUeVyxFg="
+        }
+      }
+    },
+    "nodeVersionError": null,
+    "networkStatusOk": true,
+    "networkStatus": {
+      "jsonrpc": "2.0",
+      "id": -1,
+      "result": {
+        "node_info": {
+          "protocol_version": {
+            "p2p": "8",
+            "block": "11",
+            "app": "0"
+          },
+          "id": "23ef09dca9e0d998b466363f9896bc9e105d8e19",
+          "listen_addr": "tcp://0.0.0.0:26656",
+          "network": "mechain_400-1",
+          "version": "0.37.5",
+          "channels": "40202122233038606100",
+          "moniker": "node1",
+          "other": {
+            "tx_index": "on",
+            "rpc_address": "tcp://0.0.0.0:26657"
+          }
+        },
+        "sync_info": {
+          "latest_block_hash": "EFE19EBC0D3D8C0A53AB658D73A12CBB816C9FC7B5AA591370C3E55EB4E95AE2",
+          "latest_app_hash": "499708A493D40768A29D439BEAADA38CBCD0BB4AF61A8AFFE358ABED28E54A5A",
+          "latest_block_height": "5673695",
+          "latest_block_time": "2026-12-04T20:41:02.268240361Z",
+          "earliest_block_hash": "BB89CCCA061F6A5353393AE17C6EA1D66C3FD1E40AAAC2AB3FE71E5AFC09FD9A",
+          "earliest_app_hash": "E3B0C44298FC1C149AFBF4C8996FB92427AE41E4649B934CA495991B7852B855",
+          "earliest_block_height": "1",
+          "earliest_block_time": "2026-01-26T13:41:43.286280058Z",
+          "catching_up": false
+        },
+        "validator_info": {
+          "address": "982384487F59EEC32254AA502585B164532F7856",
+          "pub_key": {
+            "type": "tendermint/PubKeyEd25519",
+            "value": "8xLEC7veho8nPZw0W//DFJnXbBYGwTO24wPSVmYckk4="
+          },
+          "voting_power": "245200000000"
+        }
+      }
+    },
+    "networkStatusError": null
+  },
+  "endpointComparison": {
+    "docsHubRpc": {
+      "url": "https://beta-hub-26657.explorer-testnet.me/status",
+      "ok": true,
+      "status": 200,
+      "networkChainId": "mechain_400-1",
+      "latestBlockHeight": "5673695"
+    },
+    "docsHubRest": {
+      "url": "https://beta-hub-1317.explorer-testnet.me/cosmos/base/tendermint/v1beta1/node_info",
+      "ok": true,
+      "status": 200,
+      "networkChainId": "mechain_400-1"
+    },
+    "sdkHubRest": {
+      "url": "http://118.175.0.249:1317/cosmos/base/tendermint/v1beta1/node_info",
+      "ok": true,
+      "status": 200,
+      "networkChainId": "mechain_400-1"
+    },
+    "explorer": {
+      "url": "https://www.explorer-testnet.me/",
+      "ok": true,
+      "status": 200
+    }
+  },
+  "evmRpc": {
+    "ok": true,
+    "rpcUrl": "http://118.175.0.249:8545",
+    "chainIdHex": "0x190",
+    "chainIdDecimal": 400,
+    "matchesExpectedChainId": true,
+    "blockNumberHex": "0x5692e0",
+    "blockNumberDecimal": 5673696,
+    "deadAddressBalanceHex": "0x0"
+  },
+  "deadRpcErrorHandling": {
+    "rejectedProperly": true,
+    "errorMessage": "fetch failed"
+  }
+}

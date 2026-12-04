@@ -1,0 +1,11 @@
+node_modules/
+vendor/meta-earth-js-sdk/
+dist/
+artifacts/
+.env
+.env.local
+*.key
+*.mnemonic
+apps/*/.next/
+apps/*/dist/
+packages/*/dist/

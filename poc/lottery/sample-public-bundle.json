@@ -1,0 +1,144 @@
+{
+  "config": {
+    "eventId": "evt_fairdrop_demo_2026",
+    "algorithmVersion": "fairdrop-lottery-v1.0.0",
+    "quota": 5,
+    "seedCommitment": "0x834d21525d9963a62a4e627a7c80a0f52a8b4b6188469a5978d6a73816f6a23d",
+    "beaconRound": 4512300
+  },
+  "canonicalParticipants": [
+    {
+      "participantKey": "0x04ea8cb1ab491f884c4bbbcc62bf85c6ac3ccfba7c88cef9b9da2fadceb9bd8e",
+      "registeredAtIso": "2026-12-05T00:13:00.000Z",
+      "ticketTier": "GENERAL_ADMISSION"
+    },
+    {
+      "participantKey": "0x0f7b554afc39f3cbab7d8ee54d077dc588fbe62d61db7e1686e0650684000304",
+      "registeredAtIso": "2026-12-05T00:11:00.000Z",
+      "ticketTier": "GENERAL_ADMISSION"
+    },
+    {
+      "participantKey": "0x123d7d9caab7346728ab5f044fdd61d942c052facb6e396e644c8a5b01e1b367",
+      "registeredAtIso": "2026-12-05T00:00:00.000Z",
+      "ticketTier": "GENERAL_ADMISSION"
+    },
+    {
+      "participantKey": "0x12a3f042603c9a35d01c80a536c1be33557d2bd537ba500f5c22d8ae23d8fb5f",
+      "registeredAtIso": "2026-12-05T00:18:00.000Z",
+      "ticketTier": "GENERAL_ADMISSION"
+    },
+    {
+      "participantKey": "0x1c57316cb69b7de55caca3abf4d9fa424e99697b1cfbc8abcd788833c2b9402f",
+      "registeredAtIso": "2026-12-05T00:19:00.000Z",
+      "ticketTier": "GENERAL_ADMISSION"
+    },
+    {
+      "participantKey": "0x245b88145aad4463499d9fd445a6564efb4b2658a55aefa1adc98cb672b8f23f",
+      "registeredAtIso": "2026-12-05T00:01:00.000Z",
+      "ticketTier": "GENERAL_ADMISSION"
+    },
+    {
+      "participantKey": "0x35b8113dec4c876e10057fb04f20f0b11459a62174f4ab5a193db3abe0e7e723",
+      "registeredAtIso": "2026-12-05T00:09:00.000Z",
+      "ticketTier": "GENERAL_ADMISSION"
+    },
+    {
+      "participantKey": "0x36fce06116dc010145838b52980177a216abb6d6a8b14e4590766638b569dc74",
+      "registeredAtIso": "2026-12-05T00:08:00.000Z",
+      "ticketTier": "GENERAL_ADMISSION"
+    },
+    {
+      "participantKey": "0x39024bd4b36fa78a4a549abceb12d6c9e88a6bb799c6250ceba388bab1f8b9b5",
+      "registeredAtIso": "2026-12-05T00:03:00.000Z",
+      "ticketTier": "GENERAL_ADMISSION"
+    },
+    {
+      "participantKey": "0x60a965de02ced8429201551b0305bbddb80efe4b54c85ae11ee3b42a5338c905",
+      "registeredAtIso": "2026-12-05T00:04:00.000Z",
+      "ticketTier": "GENERAL_ADMISSION"
+    },
+    {
+      "participantKey": "0x6ef45eb7cb3a8b55a5b4232d29d5a2a1501eb056e71f9e3bc3378ba2035611aa",
+      "registeredAtIso": "2026-12-05T00:10:00.000Z",
+      "ticketTier": "GENERAL_ADMISSION"
+    },
+    {
+      "participantKey": "0x7d9ad2553357923623b748f2c7c09786705399bebcecf51b8f5cef39c429b9e1",
+      "registeredAtIso": "2026-12-05T00:14:00.000Z",
+      "ticketTier": "GENERAL_ADMISSION"
+    },
+    {
+      "participantKey": "0x965cc87ab9fc54a98ba65af3aabc63a19c13c950ff06ec3843975f457d7c617f",
+      "registeredAtIso": "2026-12-05T00:06:00.000Z",
+      "ticketTier": "GENERAL_ADMISSION"
+    },
+    {
+      "participantKey": "0xa17899d1186d839a62f0ad22622214688bdee734fe26a9622c3c740efb8cd305",
+      "registeredAtIso": "2026-12-05T00:15:00.000Z",
+      "ticketTier": "GENERAL_ADMISSION"
+    },
+    {
+      "participantKey": "0xc6b01ddd13ff7c181b89a54cee7addd9afe9c476e8058e335e0e83947f1d4b65",
+      "registeredAtIso": "2026-12-05T00:05:00.000Z",
+      "ticketTier": "GENERAL_ADMISSION"
+    },
+    {
+      "participantKey": "0xdec4563a2492c5e0bcadb8a038d08e0ac4fb0261b7bd5075cc92e207b597a6cb",
+      "registeredAtIso": "2026-12-05T00:07:00.000Z",
+      "ticketTier": "GENERAL_ADMISSION"
+    },
+    {
+      "participantKey": "0xe4781a1029dc27f6abe479651b750130f3bfc557053a5fd3706852011077f6a0",
+      "registeredAtIso": "2026-12-05T00:16:00.000Z",
+      "ticketTier": "GENERAL_ADMISSION"
+    },
+    {
+      "participantKey": "0xe60fd6881175cca390a5007d30efd5fe103ae27b3de5b9fe4e5dbd051b16daa2",
+      "registeredAtIso": "2026-12-05T00:12:00.000Z",
+      "ticketTier": "GENERAL_ADMISSION"
+    },
+    {
+      "participantKey": "0xf7d319ceba6f11772590b9745476ab15c647e2fc23f07319cbbaf591f2af9432",
+      "registeredAtIso": "2026-12-05T00:02:00.000Z",
+      "ticketTier": "GENERAL_ADMISSION"
+    },
+    {
+      "participantKey": "0xf900f0e8705e5204e12dce9ddb9bbccfc87e7b18c3f82bf055e84f974f949e05",
+      "registeredAtIso": "2026-12-05T00:17:00.000Z",
+      "ticketTier": "GENERAL_ADMISSION"
+    }
+  ],
+  "participantMerkleRoot": "0x0924864eb7726e32c184432f0aafcaaf63ffdc3669126f6a62fcde44d9f7fafd",
+  "revealedSecretSeed": "organizer_precommitted_random_seed_9f8a7b6c5d4e3f2a1b",
+  "beaconEvidence": {
+    "provider": "drand-quicknet-demo",
+    "round": 4512300,
+    "randomnessHex": "8f4d9a2e1c6b7038495a1e2d3c4b5a69788796a5b4c3d2e1f009182736455463"
+  },
+  "status": "COMPLETED",
+  "winners": [
+    "0x123d7d9caab7346728ab5f044fdd61d942c052facb6e396e644c8a5b01e1b367",
+    "0xdec4563a2492c5e0bcadb8a038d08e0ac4fb0261b7bd5075cc92e207b597a6cb",
+    "0x7d9ad2553357923623b748f2c7c09786705399bebcecf51b8f5cef39c429b9e1",
+    "0x0f7b554afc39f3cbab7d8ee54d077dc588fbe62d61db7e1686e0650684000304",
+    "0x6ef45eb7cb3a8b55a5b4232d29d5a2a1501eb056e71f9e3bc3378ba2035611aa"
+  ],
+  "waitlist": [
+    "0xc6b01ddd13ff7c181b89a54cee7addd9afe9c476e8058e335e0e83947f1d4b65",
+    "0x245b88145aad4463499d9fd445a6564efb4b2658a55aefa1adc98cb672b8f23f",
+    "0xe60fd6881175cca390a5007d30efd5fe103ae27b3de5b9fe4e5dbd051b16daa2",
+    "0x12a3f042603c9a35d01c80a536c1be33557d2bd537ba500f5c22d8ae23d8fb5f",
+    "0xf7d319ceba6f11772590b9745476ab15c647e2fc23f07319cbbaf591f2af9432",
+    "0x965cc87ab9fc54a98ba65af3aabc63a19c13c950ff06ec3843975f457d7c617f",
+    "0xa17899d1186d839a62f0ad22622214688bdee734fe26a9622c3c740efb8cd305",
+    "0xe4781a1029dc27f6abe479651b750130f3bfc557053a5fd3706852011077f6a0",
+    "0x39024bd4b36fa78a4a549abceb12d6c9e88a6bb799c6250ceba388bab1f8b9b5",
+    "0x60a965de02ced8429201551b0305bbddb80efe4b54c85ae11ee3b42a5338c905",
+    "0x1c57316cb69b7de55caca3abf4d9fa424e99697b1cfbc8abcd788833c2b9402f",
+    "0x35b8113dec4c876e10057fb04f20f0b11459a62174f4ab5a193db3abe0e7e723",
+    "0xf900f0e8705e5204e12dce9ddb9bbccfc87e7b18c3f82bf055e84f974f949e05",
+    "0x04ea8cb1ab491f884c4bbbcc62bf85c6ac3ccfba7c88cef9b9da2fadceb9bd8e",
+    "0x36fce06116dc010145838b52980177a216abb6d6a8b14e4590766638b569dc74"
+  ],
+  "resultMerkleRoot": "0x5cf729b90fc7d5a24c26c6fc540fcb7fb27075f0aa9adbfaba22edf698111d53"
+}
