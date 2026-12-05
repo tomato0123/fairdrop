@@ -9,14 +9,32 @@ export interface CompiledContract {
   deployedBytecode: string;
 }
 
-export function compileFairDropRegistry(): CompiledContract {
-  const contractPath = path.resolve(process.cwd(), 'contracts', 'FairDropProofRegistry.sol');
+function findSolidityImport(importPath: string): { contents: string } | { error: string } {
+  const candidates = [
+    path.resolve(process.cwd(), 'node_modules', importPath),
+    path.resolve(process.cwd(), 'contracts', importPath),
+  ];
+
+  for (const candidate of candidates) {
+    if (fs.existsSync(candidate) && fs.statSync(candidate).isFile()) {
+      return { contents: fs.readFileSync(candidate, 'utf8') };
+    }
+  }
+  return { error: `File not found: ${importPath}` };
+}
+
+export function compileSolidityContract(
+  fileName: string,
+  contractName: string,
+  baseDir = path.resolve(process.cwd(), 'contracts')
+): CompiledContract {
+  const contractPath = path.resolve(baseDir, fileName);
   const source = fs.readFileSync(contractPath, 'utf8');
 
   const input = {
     language: 'Solidity',
     sources: {
-      'FairDropProofRegistry.sol': {
+      [fileName]: {
         content: source,
       },
     },
@@ -34,7 +52,7 @@ export function compileFairDropRegistry(): CompiledContract {
     },
   };
 
-  const outputRaw = solc.compile(JSON.stringify(input));
+  const outputRaw = solc.compile(JSON.stringify(input), { import: findSolidityImport });
   const output = JSON.parse(outputRaw);
 
   if (output.errors) {
@@ -45,11 +63,19 @@ export function compileFairDropRegistry(): CompiledContract {
     }
   }
 
-  const compiled = output.contracts['FairDropProofRegistry.sol']['FairDropProofRegistry'];
+  const compiled = output.contracts[fileName][contractName];
   return {
-    contractName: 'FairDropProofRegistry',
+    contractName,
     abi: compiled.abi,
     bytecode: '0x' + compiled.evm.bytecode.object,
     deployedBytecode: '0x' + compiled.evm.deployedBytecode.object,
   };
+}
+
+export function compileFairDropRegistry(): CompiledContract {
+  return compileSolidityContract('FairDropProofRegistry.sol', 'FairDropProofRegistry');
+}
+
+export function compileFairDropTicket721(): CompiledContract {
+  return compileSolidityContract('FairDropTicket721.sol', 'FairDropTicket721');
 }

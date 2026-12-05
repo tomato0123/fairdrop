@@ -1,15 +1,16 @@
 {
+  "extends": "./tsconfig.base.json",
   "compilerOptions": {
-    "target": "ES2022",
-    "module": "NodeNext",
-    "moduleResolution": "NodeNext",
-    "strict": true,
-    "esModuleInterop": true,
-    "skipLibCheck": true,
-    "forceConsistentCasingInFileNames": true,
-    "resolveJsonModule": true,
-    "outDir": "dist",
-    "types": ["node"]
+    "outDir": "dist"
   },
-  "include": ["poc/**/*", "scripts/**/*", "contracts/**/*", "src/**/*"]
+  "include": [
+    "poc/**/*",
+    "scripts/**/*",
+    "contracts/**/*",
+    "src/**/*",
+    "packages/*/src/**/*",
+    "packages/*/test/**/*",
+    "apps/api/src/**/*",
+    "apps/api/test/**/*"
+  ]
 }

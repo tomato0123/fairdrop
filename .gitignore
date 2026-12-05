@@ -2,10 +2,29 @@ node_modules/
 vendor/meta-earth-js-sdk/
 dist/
 artifacts/
-.env
-.env.local
-*.key
-*.mnemonic
+coverage/
+.turbo/
 apps/*/.next/
 apps/*/dist/
 packages/*/dist/
+*.tsbuildinfo
+
+# Environment & secrets (never commit actual credentials)
+.env
+.env.*
+!.env.example
+*.key
+*.mnemonic
+*.pem
+*.p12
+*.pfx
+
+# Local databases & logs
+*.db
+*.sqlite
+*.sqlite3
+*.log
+
+# OS / Editor
+.DS_Store
+Thumbs.db

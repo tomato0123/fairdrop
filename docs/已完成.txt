@@ -1,0 +1,45 @@
+一、已經完成的部分（6 大模組）
+1. Meta Earth 區塊鏈與身分驗證模組
+ME ID 轉接器（adapter.ts）：
+完成官方 meta-earth-js-sdk 本地編譯串接。
+支援 0x（以太坊地址）↔ me1（Cosmos 地址）雙向轉換。
+支援查詢真實測試鏈上的 ME ID、檢查帳號狀態與 KYC 等級門檻、把同一個人的主／子帳戶歸一化，並算出保護隱私的「活動專屬匿名代號 participantKey」。
+內建 demo 測試模式（免真實證件即可測試完整網站流程）。
+兩支正式版 Solidity 智能合約（已通過本地模擬鏈測試）：
+證明登錄合約（FairDropProofRegistry.sol）：支援活動規則指紋註冊、抽籤信封承諾鎖定、報名名單與結果 Merkle Root 鎖定（鎖定後連主辦方都不可覆寫），以及 EIP-712 公證人簽章（Attester）＋一次性防重刷 Nullifier。
+防黃牛電子票券合約（FairDropTicket721.sol）：採用 OpenZeppelin 標準 ERC-721，鎖死私下轉帳，只允許走官方轉讓通道（轉讓自動將 tokenVersion + 1），且已驗票／已退票／過期的票禁止轉讓。
+上鏈部署腳本與背景重試服務：已完成 deploy-testnet.v1.ts、verify-deployment.ts 與後端 Outbox 排程（chain.ts）。
+2. 可驗證公平抽籤引擎（Lottery v1.0 & v1.1）
+抽籤密碼學核心（packages/lottery）：
+完成 Commit-Reveal（信封封存與開獎比對，若主辦方裝死不開信封或偷改種子會自動判定取消）。
+完成 drand 國際公開隨機信標的 BLS 密碼學簽章真實驗證（不盲信 API 字串）。
+完成 Merkle Tree（二元樹名單指紋）與「個人參與路徑證明（Merkle Proof）」。
+支援正取名額＋候補名額上限切分，100 次亂序輸入重算結果 100% 一致。
+第三方獨立驗證 CLI 工具（fairdrop-verify.ts）：
+任何人下載公開 JSON Bundle 後，不用連我們的伺服器就能在自己電腦驗算有沒有黑箱作弊。
+3. 高併發搶票與雙池分配引擎（FastPass & Hybrid v2）
+搶票與雙軌分配核心（packages/allocation）：
+FastPass：原子遞增號碼牌、HMAC 防偽排隊憑證、每人限購張數、防重複排隊、付款逾時自動釋出名額。
+Hybrid：支援「先搶先贏＋公平抽籤」雙池配額控制（如 70 張搶票＋30 張抽籤）、跨池排他（搶到票的人不會再重複抽中）、搶票池逾時未賣完自動回流到抽籤池。
+4. 訂單、模擬付款、QR 驗票與官方轉讓引擎（Ticketing v2）
+票務核心（packages/ticketing）：
+訂單限時保留、Mock Payment 模擬付款結算、以及 Mock Refund 模擬退款（退票自動作廢票券）。
+零個資 HMAC 防偽 QR Code 產生器。
+現場原子掃碼核銷（防截圖重複進場、防假造簽章、防拿 A 場票刷 B 場門）。
+「原票主發起 
+→
+→ 受讓人接受」兩步驟官方轉讓，轉讓完成瞬間舊 QR Code 版本立刻失效。
+5. 後端 API 伺服器與資料庫設計（Fastify + PostgreSQL Prisma）
+後端 API（server.ts）：
+已完成錢包 Nonce 簽章登入（HttpOnly Cookie Session）、ME ID 驗證、活動管理（自動計算並鎖定 settingsHash）、FastPass 排隊、抽籤全流程、買票／退款／轉讓／驗票等 API，並內建 3 場開箱即用的演唱會 Demo 資料（seed-demo.ts）。
+資料庫（schema.prisma）：
+已定義好完整的 PostgreSQL 資料表與 Migration 檔案，連真實資料庫 SELECT ... FOR UPDATE 防超賣鎖定（db.integration.test.ts）都已寫好。
+6. 前端網站介面（Next.js + Tailwind CSS，共 8 個頁面）
+首頁與四大防黃牛亮點展示（page.tsx）
+活動探索列表頁（events/page.tsx）
+活動詳情頁：排隊搶票、一鍵模擬付款、即時顯示 QR Code、報名抽籤（events/[id]/page.tsx）
+個人中心：MetaMask 簽章登入與 ME ID 資格狀態卡片（my/profile/page.tsx）
+現場掃碼核銷（Check-in）模擬器頁面（my/tickets/page.tsx）
+公開抽籤驗證頁：顯示 Merkle Root、drand 期數與下載驗證包按鈕（verify/lottery/[id]/page.tsx）
+主辦方後台儀表板與建立新活動表單（organizer/dashboard/page.tsx、organizer/events/create/page.tsx）
+平台管理員監控後台（admin/page.tsx）

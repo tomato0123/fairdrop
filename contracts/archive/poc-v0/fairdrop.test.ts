@@ -6,33 +6,21 @@ import { bytesToHex, createAddressFromString, hexToBytes } from '@ethereumjs/uti
 import { Interface, Wallet, getBytes } from 'ethers';
 import solc from 'solc';
 import { describe, expect, it } from 'vitest';
-import { compileFairDropRegistry } from '../compile.js';
+import { compileSolidityContract } from '../../compile.js';
 
-function compileSolidityFile(fileName: string, contractName: string) {
-  const source = fs.readFileSync(path.resolve(process.cwd(), 'contracts', fileName), 'utf8');
-  const input = {
-    language: 'Solidity',
-    sources: { [fileName]: { content: source } },
-    settings: {
-      optimizer: { enabled: true, runs: 200 },
-      evmVersion: 'paris',
-      outputSelection: { '*': { '*': ['abi', 'evm.bytecode.object'] } },
-    },
-  };
-  const output = JSON.parse(solc.compile(JSON.stringify(input)));
-  const errs = (output.errors || []).filter((e: any) => e.severity === 'error');
-  if (errs.length > 0) {
-    throw new Error(errs.map((e: any) => e.formattedMessage).join('\n'));
-  }
-  const c = output.contracts[fileName][contractName];
-  return { abi: c.abi, bytecode: '0x' + c.evm.bytecode.object };
+function compileArchiveFile(fileName: string, contractName: string) {
+  return compileSolidityContract(
+    fileName,
+    contractName,
+    path.resolve(process.cwd(), 'contracts', 'archive', 'poc-v0')
+  );
 }
 
 const b32 = (label: string) => '0x' + crypto.createHash('sha256').update(label).digest('hex');
 
 describe('FairDropProofRegistry & FairDropTicket721 EVM Unit Tests (Sections 7, 10, 14)', () => {
   it('compiles FairDropProofRegistry cleanly and executes full proof lifecycle + state-lock guards + Path B attestation', async () => {
-    const compiled = compileFairDropRegistry();
+    const compiled = compileArchiveFile('FairDropProofRegistry.sol', 'FairDropProofRegistry');
     expect(compiled.bytecode.length).toBeGreaterThan(200);
     const iface = new Interface(compiled.abi as any);
 
@@ -214,8 +202,8 @@ describe('FairDropProofRegistry & FairDropTicket721 EVM Unit Tests (Sections 7, 
   });
 
   it('Section 14: compiles and tests FairDropTicket721 minting, official transfer, and transfer blocks on check-in/revoke/expiry', async () => {
-    const compiled = compileSolidityFile('FairDropTicket721.sol', 'FairDropTicket721');
-    const iface = new Interface(compiled.abi);
+    const compiled = compileArchiveFile('FairDropTicket721.sol', 'FairDropTicket721');
+    const iface = new Interface(compiled.abi as any);
     const evm = await createEVM();
 
     const issuer = createAddressFromString('0x1111111111111111111111111111111111111111');

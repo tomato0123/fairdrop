@@ -1,12 +1,17 @@
 // SPDX-License-Identifier: MIT
 pragma solidity ^0.8.24;
 
+import "@openzeppelin/contracts/token/ERC721/ERC721.sol";
+import "@openzeppelin/contracts/access/AccessControl.sol";
+
 /**
- * @title FairDropTicket721
- * @notice Controlled-transfer ERC-721 / MRC-721 compatible ticket PoC for Section 14.
- *         Enforces official transfer channel and blocks transfer when checked-in, revoked, or expired.
+ * @title FairDropTicket721 (v1)
+ * @notice OpenZeppelin ERC-721 ticket contract with controlled official transfer channel
+ *         and state guards (checked-in, revoked, or expired tickets cannot be transferred).
  */
-contract FairDropTicket721 {
+contract FairDropTicket721 is ERC721, AccessControl {
+    bytes32 public constant ISSUER_ROLE = keccak256("ISSUER_ROLE");
+
     enum TicketState {
         NONE,
         ACTIVE,
@@ -21,17 +26,18 @@ contract FairDropTicket721 {
         TicketState state;
     }
 
-    string public name = "FairDrop Event Ticket";
-    string public symbol = "FDTKT";
-    address public issuer;
     bool public officialTransferOnly = true;
-    uint256 private nextTokenId = 1;
+    uint256 private _nextTokenId = 1;
+    bool private _inOfficialTransfer;
 
-    mapping(uint256 => address) private _owners;
-    mapping(address => uint256) private _balances;
     mapping(uint256 => TicketData) public ticketInfo;
 
-    event Transfer(address indexed from, address indexed to, uint256 indexed tokenId);
+    event TicketMinted(
+        uint256 indexed tokenId,
+        address indexed to,
+        bytes32 indexed eventId,
+        uint64 expiresAt
+    );
     event TicketCheckedIn(uint256 indexed tokenId);
     event TicketRevoked(uint256 indexed tokenId);
     event OfficialTicketTransfer(
@@ -40,89 +46,105 @@ contract FairDropTicket721 {
         address indexed to,
         uint32 newTokenVersion
     );
+    event OfficialTransferOnlyUpdated(bool enabled);
 
-    error Unauthorized();
     error InvalidRecipient();
     error NonexistentToken(uint256 tokenId);
     error DirectTransferDisabled();
     error TicketNotTransferable(uint256 tokenId, TicketState state);
     error TicketExpired(uint256 tokenId, uint64 expiresAt);
+    error InvalidOwner(address expected, address actual);
 
-    constructor() {
-        issuer = msg.sender;
+    constructor() ERC721("FairDrop Event Ticket", "FDTKT") {
+        _grantRole(DEFAULT_ADMIN_ROLE, msg.sender);
+        _grantRole(ISSUER_ROLE, msg.sender);
     }
 
-    modifier onlyIssuer() {
-        if (msg.sender != issuer) revert Unauthorized();
-        _;
-    }
-
-    function balanceOf(address ownerAddr) external view returns (uint256) {
-        if (ownerAddr == address(0)) revert InvalidRecipient();
-        return _balances[ownerAddr];
-    }
-
-    function ownerOf(uint256 tokenId) public view returns (address) {
-        address o = _owners[tokenId];
-        if (o == address(0)) revert NonexistentToken(tokenId);
-        return o;
+    function setOfficialTransferOnly(bool enabled) external onlyRole(DEFAULT_ADMIN_ROLE) {
+        officialTransferOnly = enabled;
+        emit OfficialTransferOnlyUpdated(enabled);
     }
 
     function mintTicket(
         address to,
         bytes32 eventId,
         uint64 expiresAt
-    ) external onlyIssuer returns (uint256 tokenId) {
+    ) external onlyRole(ISSUER_ROLE) returns (uint256 tokenId) {
         if (to == address(0)) revert InvalidRecipient();
-        tokenId = nextTokenId++;
-        _owners[tokenId] = to;
-        _balances[to] += 1;
+        tokenId = _nextTokenId++;
         ticketInfo[tokenId] = TicketData({
             eventId: eventId,
             expiresAt: expiresAt,
             tokenVersion: 1,
             state: TicketState.ACTIVE
         });
-        emit Transfer(address(0), to, tokenId);
+        _safeMint(to, tokenId);
+        emit TicketMinted(tokenId, to, eventId, expiresAt);
     }
 
-    function checkIn(uint256 tokenId) external onlyIssuer {
+    function checkIn(uint256 tokenId) external onlyRole(ISSUER_ROLE) {
         TicketData storage t = ticketInfo[tokenId];
+        if (t.state == TicketState.NONE) revert NonexistentToken(tokenId);
         if (t.state != TicketState.ACTIVE) revert TicketNotTransferable(tokenId, t.state);
         if (block.timestamp > t.expiresAt) revert TicketExpired(tokenId, t.expiresAt);
         t.state = TicketState.CHECKED_IN;
         emit TicketCheckedIn(tokenId);
     }
 
-    function revoke(uint256 tokenId) external onlyIssuer {
+    function revoke(uint256 tokenId) external onlyRole(ISSUER_ROLE) {
         TicketData storage t = ticketInfo[tokenId];
         if (t.state == TicketState.NONE) revert NonexistentToken(tokenId);
         t.state = TicketState.REVOKED;
         emit TicketRevoked(tokenId);
     }
 
-    function transferFrom(address, address, uint256) external view {
-        if (officialTransferOnly) revert DirectTransferDisabled();
-    }
-
     function officialTransfer(
         address from,
         address to,
         uint256 tokenId
-    ) external onlyIssuer returns (uint32 newVersion) {
+    ) external onlyRole(ISSUER_ROLE) returns (uint32 newVersion) {
         if (to == address(0)) revert InvalidRecipient();
-        if (ownerOf(tokenId) != from) revert Unauthorized();
+        address currentOwner = ownerOf(tokenId);
+        if (currentOwner != from) revert InvalidOwner(from, currentOwner);
+
         TicketData storage t = ticketInfo[tokenId];
         if (t.state != TicketState.ACTIVE) revert TicketNotTransferable(tokenId, t.state);
         if (block.timestamp > t.expiresAt) revert TicketExpired(tokenId, t.expiresAt);
 
-        _balances[from] -= 1;
-        _balances[to] += 1;
-        _owners[tokenId] = to;
         t.tokenVersion += 1;
         newVersion = t.tokenVersion;
 
-        emit Transfer(from, to, tokenId);
+        _inOfficialTransfer = true;
+        _update(to, tokenId, address(0));
+        _inOfficialTransfer = false;
+
         emit OfficialTicketTransfer(tokenId, from, to, newVersion);
+    }
+
+    function _update(
+        address to,
+        uint256 tokenId,
+        address auth
+    ) internal override returns (address) {
+        address from = _ownerOf(tokenId);
+        // Allow minting (from == address(0)) and burning (to == address(0)) or officialTransfer
+        if (from != address(0) && to != address(0)) {
+            if (officialTransferOnly && !_inOfficialTransfer) {
+                revert DirectTransferDisabled();
+            }
+            TicketData storage t = ticketInfo[tokenId];
+            if (t.state != TicketState.ACTIVE) revert TicketNotTransferable(tokenId, t.state);
+            if (block.timestamp > t.expiresAt) revert TicketExpired(tokenId, t.expiresAt);
+        }
+        return super._update(to, tokenId, auth);
+    }
+
+    function supportsInterface(bytes4 interfaceId)
+        public
+        view
+        override(ERC721, AccessControl)
+        returns (bool)
+    {
+        return super.supportsInterface(interfaceId);
     }
 }

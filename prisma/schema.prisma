@@ -1,0 +1,419 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+// 23.1 users
+model User {
+  id          String   @id @default(uuid()) @db.Uuid
+  displayName String   @map("display_name") @db.VarChar(120)
+  role        String   @default("PARTICIPANT") @db.VarChar(32)
+  createdAt   DateTime @default(now()) @map("created_at")
+
+  walletAccounts        WalletAccount[]
+  identityVerifications IdentityVerification[]
+  organizedEvents       Event[]                @relation("OrganizerEvents")
+  registrations         Registration[]
+  orders                Order[]
+  tickets               Ticket[]               @relation("TicketOwner")
+  transfersFrom         Transfer[]             @relation("TransferFrom")
+  transfersTo           Transfer[]             @relation("TransferTo")
+  notifications         Notification[]
+  sessions              AuthSession[]
+
+  @@map("users")
+}
+
+// Auth nonces (PRD §27.1: one-time, expiring)
+model AuthNonce {
+  id        String    @id @default(uuid()) @db.Uuid
+  address   String    @db.VarChar(128)
+  nonce     String    @unique @db.VarChar(128)
+  expiresAt DateTime  @map("expires_at")
+  usedAt    DateTime? @map("used_at")
+  createdAt DateTime  @default(now()) @map("created_at")
+
+  @@index([address])
+  @@map("auth_nonces")
+}
+
+// Auth sessions
+model AuthSession {
+  id        String   @id @default(uuid()) @db.Uuid
+  userId    String   @map("user_id") @db.Uuid
+  tokenHash String   @unique @map("token_hash") @db.VarChar(128)
+  address   String   @db.VarChar(128)
+  expiresAt DateTime @map("expires_at")
+  createdAt DateTime @default(now()) @map("created_at")
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
+  @@map("auth_sessions")
+}
+
+// 23.2 wallet_accounts
+model WalletAccount {
+  id          String   @id @default(uuid()) @db.Uuid
+  userId      String   @map("user_id") @db.Uuid
+  meAddress   String   @unique @map("me_address") @db.VarChar(128)
+  evmAddress  String   @unique @map("evm_address") @db.VarChar(64)
+  addressType String   @map("address_type") @db.VarChar(32)
+  verifiedAt  DateTime @map("verified_at")
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
+  @@map("wallet_accounts")
+}
+
+// 23.3 identity_verifications
+model IdentityVerification {
+  id                 String   @id @default(uuid()) @db.Uuid
+  userId             String   @map("user_id") @db.Uuid
+  didReferenceHash   String   @map("did_reference_hash") @db.VarChar(128)
+  verificationStatus String   @map("verification_status") @db.VarChar(32)
+  kycLevel           String?  @map("kyc_level") @db.VarChar(32)
+  checkedAt          DateTime @map("checked_at")
+  source             String   @db.VarChar(32)
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
+  @@index([didReferenceHash])
+  @@map("identity_verifications")
+}
+
+// 23.4 events
+model Event {
+  id              String   @id @default(uuid()) @db.Uuid
+  organizerId     String   @map("organizer_id") @db.Uuid
+  title           String   @db.VarChar(200)
+  description     String   @db.Text
+  coverImage      String?  @map("cover_image") @db.Text
+  venue           String   @db.VarChar(200)
+  category        String   @default("CONCERT") @db.VarChar(64)
+  eventDate       DateTime @map("event_date")
+  allocationMode  String   @map("allocation_mode") @db.VarChar(32)
+  status          String   @default("DRAFT") @db.VarChar(32)
+  settingsHash    String?  @map("settings_hash") @db.VarChar(128)
+  requireMeId     Boolean  @default(true) @map("require_me_id")
+  paymentTtlSec   Int      @default(900) @map("payment_ttl_sec")
+  regOpensAt      DateTime? @map("reg_opens_at")
+  regClosesAt     DateTime? @map("reg_closes_at")
+  salesOpensAt    DateTime? @map("sales_opens_at")
+  salesClosesAt   DateTime? @map("sales_closes_at")
+  allowTransfer   Boolean  @default(true) @map("allow_transfer")
+  maxTransfers    Int      @default(1) @map("max_transfers")
+  timeoutPolicy   String   @default("FASTPASS_WAITLIST") @map("timeout_policy") @db.VarChar(32)
+  anchorOnChain   Boolean  @default(true) @map("anchor_on_chain")
+  createdAt       DateTime @default(now()) @map("created_at")
+  updatedAt       DateTime @updatedAt @map("updated_at")
+
+  organizer         User               @relation("OrganizerEvents", fields: [organizerId], references: [id])
+  ticketTypes       TicketType[]
+  allocationPools   AllocationPool[]
+  registrations     Registration[]
+  attestations      Attestation[]
+  queues            QueueEntry[]
+  lotteryRuns       LotteryRun[]
+  orders            Order[]
+  tickets           Ticket[]
+  checkIns          CheckIn[]
+  blockchainRecords BlockchainRecord[]
+
+  @@index([status])
+  @@index([organizerId])
+  @@map("events")
+}
+
+// 23.5 ticket_types
+model TicketType {
+  id            String  @id @default(uuid()) @db.Uuid
+  eventId       String  @map("event_id") @db.Uuid
+  name          String  @db.VarChar(120)
+  price         Decimal @db.Decimal(12, 2)
+  totalQuantity Int     @map("total_quantity")
+  maxPerUser    Int     @default(1) @map("max_per_user")
+
+  event           Event            @relation(fields: [eventId], references: [id], onDelete: Cascade)
+  allocationPools AllocationPool[]
+  tickets         Ticket[]
+
+  @@index([eventId])
+  @@map("ticket_types")
+}
+
+// 23.6 allocation_pools
+model AllocationPool {
+  id                String @id @default(uuid()) @db.Uuid
+  eventId           String @map("event_id") @db.Uuid
+  ticketTypeId      String @map("ticket_type_id") @db.Uuid
+  poolType          String @map("pool_type") @db.VarChar(32)
+  initialQuantity   Int    @map("initial_quantity")
+  currentQuantity   Int    @map("current_quantity")
+  allocatedQuantity Int    @default(0) @map("allocated_quantity")
+
+  event      Event      @relation(fields: [eventId], references: [id], onDelete: Cascade)
+  ticketType TicketType @relation(fields: [ticketTypeId], references: [id], onDelete: Cascade)
+
+  @@unique([eventId, ticketTypeId, poolType])
+  @@map("allocation_pools")
+}
+
+// 23.7 registrations
+model Registration {
+  id             String   @id @default(uuid()) @db.Uuid
+  eventId        String   @map("event_id") @db.Uuid
+  userId         String   @map("user_id") @db.Uuid
+  participantKey String   @map("participant_key") @db.VarChar(128)
+  status         String   @default("REGISTERED") @db.VarChar(32)
+  registeredAt   DateTime @default(now()) @map("registered_at")
+
+  event Event @relation(fields: [eventId], references: [id], onDelete: Cascade)
+  user  User  @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([eventId, participantKey])
+  @@index([userId])
+  @@map("registrations")
+}
+
+// 23.8 attestations
+model Attestation {
+  id                   String   @id @default(uuid()) @db.Uuid
+  eventId              String   @map("event_id") @db.Uuid
+  participantNullifier String   @map("participant_nullifier") @db.VarChar(128)
+  subjectAddress       String   @map("subject_address") @db.VarChar(64)
+  signerKeyId          String   @map("signer_key_id") @db.VarChar(64)
+  signature            String   @db.Text
+  expiresAt            DateTime @map("expires_at")
+  consumedTxHash       String?  @map("consumed_tx_hash") @db.VarChar(128)
+  status               String   @default("ISSUED") @db.VarChar(32)
+  createdAt            DateTime @default(now()) @map("created_at")
+
+  event Event @relation(fields: [eventId], references: [id], onDelete: Cascade)
+
+  @@unique([eventId, participantNullifier])
+  @@map("attestations")
+}
+
+// 23.9 queues
+model QueueEntry {
+  id             String   @id @default(uuid()) @db.Uuid
+  eventId        String   @map("event_id") @db.Uuid
+  participantKey String   @map("participant_key") @db.VarChar(128)
+  queueNumber    BigInt   @map("queue_number")
+  queueTokenHash String   @map("queue_token_hash") @db.VarChar(128)
+  status         String   @db.VarChar(32)
+  expiresAt      DateTime? @map("expires_at")
+  createdAt      DateTime @default(now()) @map("created_at")
+
+  event Event @relation(fields: [eventId], references: [id], onDelete: Cascade)
+
+  @@unique([eventId, participantKey])
+  @@unique([eventId, queueNumber])
+  @@map("queues")
+}
+
+// 23.10 lottery_runs
+model LotteryRun {
+  id               String   @id @default(uuid()) @db.Uuid
+  eventId          String   @map("event_id") @db.Uuid
+  participantRoot  String?  @map("participant_root") @db.VarChar(128)
+  seedCommitment   String   @map("seed_commitment") @db.VarChar(128)
+  beaconName       String   @map("beacon_name") @db.VarChar(64)
+  beaconRound      String   @map("beacon_round") @db.VarChar(64)
+  algorithmVersion String   @map("algorithm_version") @db.VarChar(64)
+  resultRoot       String?  @map("result_root") @db.VarChar(128)
+  status           String   @default("CREATED") @db.VarChar(64)
+  txHash           String?  @map("tx_hash") @db.VarChar(128)
+  bundleJson       String?  @map("bundle_json") @db.Text
+  createdAt        DateTime @default(now()) @map("created_at")
+
+  event   Event           @relation(fields: [eventId], references: [id], onDelete: Cascade)
+  results LotteryResult[]
+
+  @@index([eventId])
+  @@map("lottery_runs")
+}
+
+// 23.11 lottery_results
+model LotteryResult {
+  id             String @id @default(uuid()) @db.Uuid
+  lotteryId      String @map("lottery_id") @db.Uuid
+  participantKey String @map("participant_key") @db.VarChar(128)
+  resultType     String @map("result_type") @db.VarChar(32)
+  rank           Int
+  paymentStatus  String @default("PENDING") @map("payment_status") @db.VarChar(32)
+
+  lotteryRun LotteryRun @relation(fields: [lotteryId], references: [id], onDelete: Cascade)
+
+  @@unique([lotteryId, participantKey])
+  @@index([lotteryId, resultType, rank])
+  @@map("lottery_results")
+}
+
+// 23.12 orders
+model Order {
+  id             String   @id @default(uuid()) @db.Uuid
+  userId         String   @map("user_id") @db.Uuid
+  eventId        String   @map("event_id") @db.Uuid
+  totalAmount    Decimal  @map("total_amount") @db.Decimal(12, 2)
+  status         String   @default("CREATED") @db.VarChar(32)
+  idempotencyKey String   @unique @map("idempotency_key") @db.VarChar(128)
+  expiresAt      DateTime @map("expires_at")
+  createdAt      DateTime @default(now()) @map("created_at")
+
+  user     User      @relation(fields: [userId], references: [id])
+  event    Event     @relation(fields: [eventId], references: [id])
+  payments Payment[]
+  tickets  Ticket[]
+
+  @@index([userId])
+  @@index([eventId, status])
+  @@map("orders")
+}
+
+// 23.13 payments
+model Payment {
+  id            String    @id @default(uuid()) @db.Uuid
+  orderId       String    @map("order_id") @db.Uuid
+  amount        Decimal   @db.Decimal(12, 2)
+  paymentMethod String    @default("MOCK") @map("payment_method") @db.VarChar(32)
+  status        String    @db.VarChar(32)
+  paidAt        DateTime? @map("paid_at")
+  createdAt     DateTime  @default(now()) @map("created_at")
+
+  order Order @relation(fields: [orderId], references: [id], onDelete: Cascade)
+
+  @@index([orderId])
+  @@map("payments")
+}
+
+// 23.14 tickets
+model Ticket {
+  id              String    @id @default(uuid()) @db.Uuid
+  eventId         String    @map("event_id") @db.Uuid
+  ticketTypeId    String    @map("ticket_type_id") @db.Uuid
+  orderId         String    @map("order_id") @db.Uuid
+  ownerUserId     String    @map("owner_user_id") @db.Uuid
+  tokenVersion    Int       @default(1) @map("token_version")
+  ticketStatus    String    @default("VALID") @map("ticket_status") @db.VarChar(32)
+  checkedInAt     DateTime? @map("checked_in_at")
+  contractTokenId String?   @map("contract_token_id") @db.VarChar(128)
+  expiresAt       DateTime  @map("expires_at")
+  createdAt       DateTime  @default(now()) @map("created_at")
+
+  event      Event      @relation(fields: [eventId], references: [id])
+  ticketType TicketType @relation(fields: [ticketTypeId], references: [id])
+  order      Order      @relation(fields: [orderId], references: [id])
+  owner      User       @relation("TicketOwner", fields: [ownerUserId], references: [id])
+  transfers  Transfer[]
+  checkIns   CheckIn[]
+
+  @@index([ownerUserId])
+  @@index([eventId, ticketStatus])
+  @@map("tickets")
+}
+
+// 23.15 transfers
+model Transfer {
+  id               String    @id @default(uuid()) @db.Uuid
+  ticketId         String    @map("ticket_id") @db.Uuid
+  fromUserId       String    @map("from_user_id") @db.Uuid
+  toUserId         String    @map("to_user_id") @db.Uuid
+  status           String    @default("PENDING") @db.VarChar(32)
+  prevTokenVersion Int       @map("prev_token_version")
+  newTokenVersion  Int?      @map("new_token_version")
+  txHash           String?   @map("tx_hash") @db.VarChar(128)
+  acceptedAt       DateTime? @map("accepted_at")
+  createdAt        DateTime  @default(now()) @map("created_at")
+
+  ticket   Ticket @relation(fields: [ticketId], references: [id], onDelete: Cascade)
+  fromUser User   @relation("TransferFrom", fields: [fromUserId], references: [id])
+  toUser   User   @relation("TransferTo", fields: [toUserId], references: [id])
+
+  @@index([ticketId])
+  @@map("transfers")
+}
+
+// 23.16 check_ins
+model CheckIn {
+  id                 String   @id @default(uuid()) @db.Uuid
+  ticketId           String   @map("ticket_id") @db.Uuid
+  eventId            String   @map("event_id") @db.Uuid
+  scannerId          String   @map("scanner_id") @db.VarChar(128)
+  result             String   @db.VarChar(64)
+  idempotencyKey     String   @unique @map("idempotency_key") @db.VarChar(128)
+  nonceHash          String?  @map("nonce_hash") @db.VarChar(128)
+  checkedInAt        DateTime @default(now()) @map("checked_in_at")
+
+  ticket Ticket @relation(fields: [ticketId], references: [id], onDelete: Cascade)
+  event  Event  @relation(fields: [eventId], references: [id], onDelete: Cascade)
+
+  @@index([ticketId])
+  @@map("check_ins")
+}
+
+// 23.17 blockchain_records
+model BlockchainRecord {
+  id              String   @id @default(uuid()) @db.Uuid
+  eventId         String   @map("event_id") @db.Uuid
+  recordType      String   @map("record_type") @db.VarChar(64)
+  dataHash        String   @map("data_hash") @db.VarChar(128)
+  chainId         String   @map("chain_id") @db.VarChar(32)
+  network         String   @default("TESTNET") @db.VarChar(32)
+  contractAddress String   @map("contract_address") @db.VarChar(64)
+  txHash          String?  @map("tx_hash") @db.VarChar(128)
+  blockHeight     BigInt?  @map("block_height")
+  status          String   @default("QUEUED") @db.VarChar(32)
+  retryCount      Int      @default(0) @map("retry_count")
+  idempotencyKey  String   @unique @map("idempotency_key") @db.VarChar(128)
+  lastError       String?  @map("last_error") @db.Text
+  createdAt       DateTime @default(now()) @map("created_at")
+  updatedAt       DateTime @updatedAt @map("updated_at")
+
+  event Event @relation(fields: [eventId], references: [id], onDelete: Cascade)
+
+  @@index([status])
+  @@index([eventId])
+  @@map("blockchain_records")
+}
+
+// 23.18 audit_logs
+model AuditLog {
+  id          String   @id @default(uuid()) @db.Uuid
+  actorId     String   @map("actor_id") @db.VarChar(128)
+  actorRole   String   @map("actor_role") @db.VarChar(32)
+  action      String   @db.VarChar(128)
+  targetType  String   @map("target_type") @db.VarChar(64)
+  targetId    String   @map("target_id") @db.VarChar(128)
+  summaryJson String   @map("summary_json") @db.Text
+  reason      String?  @db.Text
+  source      String   @default("API") @db.VarChar(32)
+  createdAt   DateTime @default(now()) @map("created_at")
+
+  @@index([targetType, targetId])
+  @@index([createdAt])
+  @@map("audit_logs")
+}
+
+// 22. notifications
+model Notification {
+  id        String   @id @default(uuid()) @db.Uuid
+  userId    String   @map("user_id") @db.Uuid
+  type      String   @db.VarChar(64)
+  title     String   @db.VarChar(200)
+  body      String   @db.Text
+  isRead    Boolean  @default(false) @map("is_read")
+  createdAt DateTime @default(now()) @map("created_at")
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId, isRead])
+  @@map("notifications")
+}

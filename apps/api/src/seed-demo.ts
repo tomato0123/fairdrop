@@ -1,0 +1,167 @@
+import crypto from 'node:crypto';
+import {
+  LOTTERY_ALGORITHM_VERSION_V1_1,
+  createSeedCommitmentV1_1,
+  drandRoundMessage,
+  executeLotteryV1_1,
+  DRAND_QUICKNET_CHAIN_HASH,
+} from '@fairdrop/lottery';
+import { deriveParticipantKey } from '@fairdrop/me-sdk-adapter';
+import { bls12_381 } from '@noble/curves/bls12-381';
+import type { LotteryRunMemory } from './routes/lottery.js';
+import type { EventService } from './services/events.js';
+
+export function seedDemoEvents(deps: {
+  eventService: EventService;
+  lotteryRuns: Map<string, LotteryRunMemory>;
+}): void {
+  const { eventService, lotteryRuns } = deps;
+  if (eventService.listEvents().total > 0) return;
+
+  const organizerId = '00000000-0000-0000-0000-000000000001';
+
+  // 1. FAIRDROP LIVE 2026 (Hybrid Demo B)
+  const liveEvent = eventService.createEvent({
+    organizerId,
+    title: 'FAIRDROP LIVE 2026 — 台北小巨蛋旗艦演唱會',
+    description:
+      '採用 Hybrid 混合分配（70% FastPass 先到先得＋30% LuckyDraw 公平抽籤），結合 ME ID 一人一次資格驗證與可重算抽籤證明。',
+    venue: '台北小巨蛋 Taipei Arena (Demo)',
+    category: 'CONCERT',
+    eventDate: '2026-12-31T11:30:00Z',
+    allocationMode: 'HYBRID',
+    requireMeId: true,
+    paymentTtlSec: 900,
+    salesOpensAt: new Date(Date.now() - 3600_000).toISOString(),
+    regOpensAt: new Date(Date.now() - 3600_000).toISOString(),
+    regClosesAt: new Date(Date.now() + 7 * 86_400_000).toISOString(),
+    allowTransfer: true,
+    maxTransfers: 1,
+    timeoutPolicy: 'LOTTERY_POOL',
+    ticketTypes: [
+      {
+        name: 'VIP 搖滾區',
+        price: '3800',
+        totalQuantity: 100,
+        maxPerUser: 2,
+        fastPassQuota: 70,
+        lotteryQuota: 30,
+      },
+    ],
+  });
+  eventService.publishEvent(liveEvent.id, organizerId);
+  eventService.transitionStatus(liveEvent.id, 'SALES_OPEN');
+
+  // Pre-initialize the Hybrid event's Lottery pool so users can also register for the Lottery portion
+  const liveSeedCommitment = createSeedCommitmentV1_1(
+    liveEvent.id,
+    'fairdrop_live_2026_hybrid_seed_secret'
+  );
+  lotteryRuns.set(liveEvent.id, {
+    eventId: liveEvent.id,
+    seedCommitment: liveSeedCommitment,
+    winnerQuota: 30,
+    waitlistQuota: 20,
+    expectedBeaconRound: 900200,
+    participants: [],
+    locked: false,
+  });
+
+  // 2. Demo A: FastPass 10-ticket concurrency showcase
+  const fpEvent = eventService.createEvent({
+    organizerId,
+    title: 'Meta Earth Builders Night 2026 (FastPass)',
+    description: '純 FastPass 先到先得模式展示：後端原子序號、HMAC 排隊 Token、付款逾時自動遞補。',
+    venue: '台北松菸文創園區 (Demo)',
+    category: 'MEETUP',
+    eventDate: '2026-12-20T10:00:00Z',
+    allocationMode: 'FASTPASS',
+    requireMeId: true,
+    salesOpensAt: new Date(Date.now() - 3600_000).toISOString(),
+    ticketTypes: [
+      {
+        name: '一般入場券',
+        price: '1200',
+        totalQuantity: 10,
+        maxPerUser: 1,
+        fastPassQuota: 10,
+        lotteryQuota: 0,
+      },
+    ],
+  });
+  eventService.publishEvent(fpEvent.id, organizerId);
+  eventService.transitionStatus(fpEvent.id, 'SALES_OPEN');
+
+  // 3. Demo C: LuckyDraw completed verifiable lottery
+  const ldEvent = eventService.createEvent({
+    organizerId,
+    title: '2026 全球音樂祭限定抽選場 (LuckyDraw)',
+    description: '純公平抽籤模式：Commit-Reveal + drand BLS 信標 + Canonical Merkle Root 公開驗證。',
+    venue: '高雄流行音樂中心 (Demo)',
+    category: 'FESTIVAL',
+    eventDate: '2026-12-28T11:00:00Z',
+    allocationMode: 'LUCKYDRAW',
+    requireMeId: true,
+    ticketTypes: [
+      {
+        name: '抽選標準票',
+        price: '2800',
+        totalQuantity: 100,
+        maxPerUser: 1,
+        fastPassQuota: 0,
+        lotteryQuota: 100,
+      },
+    ],
+  });
+  eventService.publishEvent(ldEvent.id, organizerId);
+  eventService.transitionStatus(ldEvent.id, 'REGISTRATION_OPEN');
+  eventService.transitionStatus(ldEvent.id, 'REGISTRATION_CLOSED');
+  eventService.transitionStatus(ldEvent.id, 'DRAWING');
+  eventService.transitionStatus(ldEvent.id, 'RESULT_PUBLISHED');
+
+  // Pre-compute verifiable v1.1.0 lottery bundle for Demo C
+  const secretSeed = 'fairdrop_demo_c_precommitted_seed_2026';
+  const round = 900100;
+  const privKey = bls12_381.utils.randomPrivateKey();
+  const pubKey = bls12_381.getPublicKey(privKey);
+  const sig = bls12_381.sign(drandRoundMessage(round), privKey);
+  const beacon = {
+    name: 'drand-quicknet-demo',
+    chainHash: DRAND_QUICKNET_CHAIN_HASH,
+    publicKeyHex: Buffer.from(pubKey).toString('hex'),
+    round,
+    randomness: crypto.createHash('sha256').update(sig).digest('hex'),
+    signature: Buffer.from(sig).toString('hex'),
+  };
+  const participants = Array.from({ length: 40 }, (_, i) => ({
+    participantKey: deriveParticipantKey('demo-seed-secret-32-chars', ldEvent.id, `did:me:demo_${i + 1}`),
+    registeredAtIso: new Date(Date.UTC(2026, 11, 5, 0, i, 0)).toISOString(),
+    ticketTier: '抽選標準票',
+  }));
+  const seedCommitment = createSeedCommitmentV1_1(ldEvent.id, secretSeed);
+  const bundle = executeLotteryV1_1({
+    config: {
+      eventId: ldEvent.id,
+      algorithmVersion: LOTTERY_ALGORITHM_VERSION_V1_1,
+      winnerQuota: 10,
+      waitlistQuota: 10,
+      seedCommitment,
+      expectedBeaconRound: round,
+    },
+    participants,
+    revealedSeed: secretSeed,
+    beacon,
+  });
+
+  lotteryRuns.set(ldEvent.id, {
+    eventId: ldEvent.id,
+    seedCommitment,
+    winnerQuota: 10,
+    waitlistQuota: 10,
+    expectedBeaconRound: round,
+    participants,
+    locked: true,
+    participantMerkleRoot: bundle.participantMerkleRoot,
+    bundle,
+  });
+}

@@ -1,0 +1,19 @@
+{
+  "name": "@fairdrop/me-sdk-adapter",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "exports": {
+    ".": {
+      "types": "./src/index.ts",
+      "default": "./src/index.ts"
+    }
+  },
+  "dependencies": {
+    "@fairdrop/shared": "*",
+    "meta-earth-js-sdk": "file:../../vendor/meta-earth-js-sdk"
+  },
+  "scripts": {
+    "typecheck": "tsc --noEmit"
+  }
+}
