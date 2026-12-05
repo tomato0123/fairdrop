@@ -25,6 +25,7 @@ packages/*/dist/
 *.sqlite3
 *.log
 
-# OS / Editor
+# OS / Editor / Local AI tools
 .DS_Store
 Thumbs.db
+.claude/
