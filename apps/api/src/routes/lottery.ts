@@ -63,10 +63,28 @@ export function registerLotteryRoutes(
     notifications?: NotificationService;
     authStore: AuthStore;
     config: ApiConfig;
+    /** Demo-only: secret seeds of pre-seeded demo lotteries, retrievable by the event organizer in ME_ID_MODE=demo. */
+    demoSeeds?: Map<string, string>;
     now?: () => Date;
   }
 ): void {
   const getNow = deps.now ?? (() => new Date());
+
+  /** Only the event's organizer may run lottery admin actions. Unknown events (no EventService record) are allowed for API-level tests. */
+  function ensureOrganizer(session: { userId: string }, eventId: string, reply: any): boolean {
+    if (!deps.eventService) return true;
+    let organizerId: string | undefined;
+    try {
+      organizerId = deps.eventService.getEvent(eventId).organizerId;
+    } catch {
+      return true;
+    }
+    if (organizerId !== session.userId) {
+      reply.code(403).send({ error: 'FORBIDDEN', message: '僅限此活動的主辦方操作抽籤' });
+      return false;
+    }
+    return true;
+  }
 
   async function requireSession(request: any, reply: any) {
     const rawCookie = request.cookies?.[SESSION_COOKIE_NAME];
@@ -93,6 +111,13 @@ export function registerLotteryRoutes(
     const session = await requireSession(request, reply);
     if (!session) return;
     const { id: eventId } = request.params as { id: string };
+    if (!ensureOrganizer(session, eventId, reply)) return;
+    if (deps.runs.has(eventId)) {
+      return reply.code(409).send({
+        error: 'LOTTERY_ALREADY_INITIALIZED',
+        message: '此活動已公開 Seed Commitment，不可覆寫',
+      });
+    }
     const parsed = initLotterySchema.safeParse(request.body);
     if (!parsed.success) {
       return reply.code(400).send({ error: 'INVALID_REQUEST', details: parsed.error.flatten() });
@@ -173,6 +198,7 @@ export function registerLotteryRoutes(
     const session = await requireSession(request, reply);
     if (!session) return;
     const { id: eventId } = request.params as { id: string };
+    if (!ensureOrganizer(session, eventId, reply)) return;
     const run = deps.runs.get(eventId);
     if (!run) return reply.code(404).send({ error: 'LOTTERY_NOT_INITIALIZED' });
 
@@ -204,6 +230,7 @@ export function registerLotteryRoutes(
     const session = await requireSession(request, reply);
     if (!session) return;
     const { id: eventId } = request.params as { id: string };
+    if (!ensureOrganizer(session, eventId, reply)) return;
     const run = deps.runs.get(eventId);
     if (!run) return reply.code(404).send({ error: 'LOTTERY_NOT_INITIALIZED' });
     if (run.bundle) {
@@ -271,6 +298,19 @@ export function registerLotteryRoutes(
     });
 
     return reply.send(bundle);
+  });
+
+  app.get('/api/events/:id/lottery/demo-seed', async (request, reply) => {
+    if (deps.config.ME_ID_MODE !== 'demo') {
+      return reply.code(404).send({ error: 'NOT_FOUND' });
+    }
+    const session = await requireSession(request, reply);
+    if (!session) return;
+    const { id: eventId } = request.params as { id: string };
+    if (!ensureOrganizer(session, eventId, reply)) return;
+    const secretSeed = deps.demoSeeds?.get(eventId);
+    if (!secretSeed) return reply.code(404).send({ error: 'DEMO_SEED_NOT_FOUND' });
+    return reply.send({ eventId, secretSeed, isDemo: true });
   });
 
   app.get('/api/events/:id/lottery', async (request, reply) => {

@@ -112,9 +112,27 @@ describe('End-to-End API Flows: FastPass, LuckyDraw, Mock Payment, QR Check-in, 
     expect(qrRes.statusCode).toBe(200);
     const qr = qrRes.json();
 
+    // A logged-in user who is not the organizer cannot scan tickets or run the lottery
+    const stranger = await loginUser(app);
+    const strangerScan = await app.inject({
+      method: 'POST',
+      url: '/api/check-in/verify',
+      headers: { cookie: stranger },
+      payload: { qr, scannerEventId: eventId, scannerId: 'gate_X' },
+    });
+    expect(strangerScan.statusCode).toBe(403);
+    const strangerInit = await app.inject({
+      method: 'POST',
+      url: `/api/events/${eventId}/lottery/init`,
+      headers: { cookie: stranger },
+      payload: { secretSeed: 'stranger_secret_seed_123456', winnerQuota: 1, waitlistQuota: 0, expectedBeaconRound: 1 },
+    });
+    expect(strangerInit.statusCode).toBe(403);
+
     const scan1 = await app.inject({
       method: 'POST',
       url: '/api/check-in/verify',
+      headers: { cookie },
       payload: { qr, scannerEventId: eventId, scannerId: 'gate_A' },
     });
     expect(scan1.json().ok).toBe(true);
@@ -123,6 +141,7 @@ describe('End-to-End API Flows: FastPass, LuckyDraw, Mock Payment, QR Check-in, 
     const scan2 = await app.inject({
       method: 'POST',
       url: '/api/check-in/verify',
+      headers: { cookie },
       payload: { qr, scannerEventId: eventId, scannerId: 'gate_A' },
     });
     expect(scan2.json().ok).toBe(false);
@@ -137,6 +156,13 @@ describe('End-to-End API Flows: FastPass, LuckyDraw, Mock Payment, QR Check-in, 
       headers: { cookie },
       payload: { secretSeed, winnerQuota: 1, waitlistQuota: 1, expectedBeaconRound: round },
     });
+    const reInit = await app.inject({
+      method: 'POST',
+      url: `/api/events/${eventId}/lottery/init`,
+      headers: { cookie },
+      payload: { secretSeed: 'another_secret_seed_attempt_42', winnerQuota: 1, waitlistQuota: 1, expectedBeaconRound: round },
+    });
+    expect(reInit.statusCode).toBe(409);
     const regRes = await app.inject({
       method: 'POST',
       url: `/api/events/${eventId}/lottery/register`,
@@ -191,7 +217,9 @@ describe('End-to-End API Flows: FastPass, LuckyDraw, Mock Payment, QR Check-in, 
     expect(notifRes.statusCode).toBe(200);
     expect(notifRes.json().items.length).toBeGreaterThanOrEqual(4);
 
-    const adminRes = await app.inject({ method: 'GET', url: '/api/admin/overview' });
+    const adminAnon = await app.inject({ method: 'GET', url: '/api/admin/overview' });
+    expect(adminAnon.statusCode).toBe(401);
+    const adminRes = await app.inject({ method: 'GET', url: '/api/admin/overview', headers: { cookie } });
     expect(adminRes.statusCode).toBe(200);
     expect(adminRes.json().gateCDeployed).toBe(true);
 
@@ -265,6 +293,7 @@ describe('End-to-End API Flows: FastPass, LuckyDraw, Mock Payment, QR Check-in, 
     const staleCheck = await app.inject({
       method: 'POST',
       url: '/api/check-in/verify',
+      headers: { cookie: aliceCookie },
       payload: { qr: aliceQr, scannerEventId: 'evt_tx_test', scannerId: 'gate_1' },
     });
     expect(staleCheck.json().ok).toBe(false);

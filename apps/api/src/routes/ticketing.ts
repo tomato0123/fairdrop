@@ -473,8 +473,20 @@ export function registerTicketingRoutes(
   });
 
   app.post('/api/check-in/verify', async (request, reply) => {
+    const session = await requireSession(request, reply);
+    if (!session) return;
     const parsed = checkInSchema.safeParse(request.body);
     if (!parsed.success) return reply.code(400).send({ error: 'INVALID_REQUEST' });
+    // Only the event organizer (gate staff account) may scan tickets for that event.
+    let organizerId: string | undefined;
+    try {
+      organizerId = deps.eventService?.getEvent(parsed.data.scannerEventId).organizerId;
+    } catch {
+      organizerId = undefined;
+    }
+    if (organizerId && organizerId !== session.userId) {
+      return reply.code(403).send({ error: 'FORBIDDEN', message: '僅限此活動的主辦方帳號進行驗票核銷' });
+    }
     const idempotencyKey =
       (request.headers['idempotency-key'] as string | undefined) ||
       `${parsed.data.qr.ticketId}:${parsed.data.qr.nonce}`;

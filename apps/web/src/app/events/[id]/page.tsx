@@ -22,6 +22,7 @@ interface EventDetail {
   status: string;
   settingsHash: string;
   requireMeId: boolean;
+  organizerId: string;
   timeoutPolicy: string;
   allowTransfer: boolean;
   maxTransfers: number;
@@ -50,6 +51,8 @@ export default function EventDetailPage() {
 
   const [ev, setEv] = useState<EventDetail | null>(null);
   const [loggedIn, setLoggedIn] = useState(false);
+  const [currentUserId, setCurrentUserId] = useState<string | null>(null);
+  const [demoTools, setDemoTools] = useState(false);
   const [queueView, setQueueView] = useState<QueuePublicView | null>(null);
   const [activeOrder, setActiveOrder] = useState<PendingOrderItem | null>(null);
   const [lotteryInfo, setLotteryInfo] = useState<LotteryInfo | null>(null);
@@ -76,8 +79,9 @@ export default function EventDetailPage() {
       }
 
       try {
-        await apiFetch('/api/auth/me');
+        const me = await apiFetch<{ user?: { id: string } }>('/api/auth/me');
         setLoggedIn(true);
+        setCurrentUserId(me.user?.id ?? null);
         const [qs, ordersRes, ticketsRes] = await Promise.all([
           detail.allocationMode !== 'LUCKYDRAW'
             ? apiFetch<{ publicView: QueuePublicView | null }>(
@@ -111,6 +115,7 @@ export default function EventDetailPage() {
         }
       } catch {
         setLoggedIn(false);
+        setCurrentUserId(null);
         setQueueView(null);
         setActiveOrder(null);
       }
@@ -118,6 +123,15 @@ export default function EventDetailPage() {
       setErr(e instanceof Error ? e.message : String(e));
     }
   }
+
+  // Demo tools drawer: only when the server runs in demo mode AND the page is opened with ?demo=1.
+  useEffect(() => {
+    const wantDemo = new URLSearchParams(window.location.search).get('demo') === '1';
+    if (!wantDemo) return;
+    apiFetch<{ meIdMode: 'sdk' | 'demo' }>('/api/blockchain/network-status')
+      .then((n) => setDemoTools(n.meIdMode === 'demo'))
+      .catch(() => setDemoTools(false));
+  }, []);
 
   useEffect(() => {
     refreshAll();
@@ -166,9 +180,11 @@ export default function EventDetailPage() {
         <Link href="/events" className="hover:text-white">
           ← 返回活動列表
         </Link>
-        <Link href={`/organizer/events/${ev.id}`} className="text-violet-400 hover:underline">
-          主辦方管理此活動 →
-        </Link>
+        {currentUserId && currentUserId === ev.organizerId && (
+          <Link href={`/organizer/events/${ev.id}`} className="text-violet-400 hover:underline">
+            主辦方管理此活動 →
+          </Link>
+        )}
       </div>
 
       <div className="rounded-2xl border border-white/10 bg-[#12121c] p-6 space-y-5">
@@ -311,6 +327,7 @@ export default function EventDetailPage() {
           queueView={queueView}
           activeOrder={activeOrder}
           hasIssuedTicket={Boolean(ticketId)}
+          demoTools={demoTools}
           onStateChanged={refreshAll}
         />
       )}

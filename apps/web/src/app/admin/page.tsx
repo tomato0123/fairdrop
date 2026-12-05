@@ -126,7 +126,7 @@ export default function AdminPage() {
             <div className="mt-1 text-lg font-bold text-white">
               {overview.eventCount} 場 / {overview.auditLogs.length} 筆
             </div>
-            <div className="mt-1 text-[11px] text-zinc-500">資料來源：PostgreSQL + 記憶體狀態</div>
+            <div className="mt-1 text-[11px] text-zinc-500">資料來源：API 伺服器記憶體（重啟後重置）</div>
           </div>
         </div>
       )}

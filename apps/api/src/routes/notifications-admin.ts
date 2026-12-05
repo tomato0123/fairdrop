@@ -57,7 +57,25 @@ export function registerNotificationAndAdminRoutes(
     return { marked: deps.notifications.markAllRead(session.userId) };
   });
 
-  app.get('/api/admin/overview', async () => {
+  // Which back-office areas the current user may open (drives navbar visibility; the API enforces it separately).
+  app.get('/api/me/capabilities', async (request, reply) => {
+    const session = await requireSession(request, reply);
+    if (!session) return;
+    const ownsAnyEvent = deps.eventService
+      .listEvents({ limit: 500 })
+      .items.some((e) => e.organizerId === session.userId);
+    return { organizer: ownsAnyEvent, admin: session.role === 'ADMIN' || ownsAnyEvent };
+  });
+
+  app.get('/api/admin/overview', async (request, reply) => {
+    const session = await requireSession(request, reply);
+    if (!session) return;
+    const ownsAnyEvent = deps.eventService
+      .listEvents({ limit: 500 })
+      .items.some((e) => e.organizerId === session.userId);
+    if (session.role !== 'ADMIN' && !ownsAnyEvent) {
+      return reply.code(403).send({ error: 'FORBIDDEN', message: '僅限主辦方或管理員查看' });
+    }
     const events = deps.eventService.listEvents({ limit: 50 }).items;
     const auditLogs = (await deps.authStore.listAuditLogs?.(30)) ?? [];
     const gateCDeployed = Boolean(

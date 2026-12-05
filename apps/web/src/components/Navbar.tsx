@@ -16,6 +16,7 @@ export function Navbar() {
   const pathname = usePathname();
   const [user, setUser] = useState<AuthUser | null>(null);
   const [unread, setUnread] = useState(0);
+  const [caps, setCaps] = useState<{ organizer: boolean; admin: boolean }>({ organizer: false, admin: false });
 
   async function refreshState() {
     try {
@@ -23,9 +24,15 @@ export function Navbar() {
       setUser(me.user);
       const notifs = await apiFetch<{ unreadCount: number }>('/api/notifications');
       setUnread(notifs.unreadCount);
+      const c = await apiFetch<{ organizer: boolean; admin: boolean }>('/api/me/capabilities').catch(() => ({
+        organizer: false,
+        admin: false,
+      }));
+      setCaps(c);
     } catch {
       setUser(null);
       setUnread(0);
+      setCaps({ organizer: false, admin: false });
     }
   }
 
@@ -43,8 +50,8 @@ export function Navbar() {
     { href: '/my/tickets', label: '我的票券' },
     { href: '/my/orders', label: '我的訂單' },
     { href: '/my/notifications', label: unread > 0 ? `通知 (${unread})` : '通知' },
-    { href: '/organizer/dashboard', label: '主辦方後台' },
-    { href: '/admin', label: '管理員' },
+    ...(caps.organizer ? [{ href: '/organizer/dashboard', label: '主辦方後台' }] : []),
+    ...(caps.admin ? [{ href: '/admin', label: '管理員' }] : []),
   ];
 
   return (

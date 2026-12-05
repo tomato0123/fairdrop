@@ -14,11 +14,17 @@ import type { EventService } from './services/events.js';
 export function seedDemoEvents(deps: {
   eventService: EventService;
   lotteryRuns: Map<string, LotteryRunMemory>;
+  /** Owner of the seeded events; in demo mode this is the "organizer" demo persona's user id. */
+  organizerId?: string;
+  /** Receives the secret seeds of seeded lotteries so the organizer can reveal them later (demo only). */
+  demoSeeds?: Map<string, string>;
 }): void {
-  const { eventService, lotteryRuns } = deps;
+  const { eventService, lotteryRuns, demoSeeds } = deps;
   if (eventService.listEvents().total > 0) return;
 
-  const organizerId = '00000000-0000-0000-0000-000000000001';
+  const organizerId = deps.organizerId ?? '00000000-0000-0000-0000-000000000001';
+  // Fresh random seeds per server start: nothing secret is hardcoded in source.
+  const randomSeed = () => crypto.randomBytes(24).toString('hex');
 
   // 1. FAIRDROP LIVE 2026 (Hybrid Demo B)
   const liveEvent = eventService.createEvent({
@@ -69,10 +75,9 @@ export function seedDemoEvents(deps: {
   eventService.transitionStatus(liveEvent.id, 'SALES_OPEN');
 
   // Pre-initialize the Hybrid event's Lottery pool so users can also register for the Lottery portion
-  const liveSeedCommitment = createSeedCommitmentV1_1(
-    liveEvent.id,
-    'fairdrop_live_2026_hybrid_seed_secret'
-  );
+  const liveSecretSeed = randomSeed();
+  demoSeeds?.set(liveEvent.id, liveSecretSeed);
+  const liveSeedCommitment = createSeedCommitmentV1_1(liveEvent.id, liveSecretSeed);
   lotteryRuns.set(liveEvent.id, {
     eventId: liveEvent.id,
     seedCommitment: liveSeedCommitment,
@@ -136,7 +141,8 @@ export function seedDemoEvents(deps: {
   eventService.transitionStatus(ldEvent.id, 'RESULT_PUBLISHED');
 
   // Pre-compute verifiable v1.1.0 lottery bundle for Demo C
-  const secretSeed = 'fairdrop_demo_c_precommitted_seed_2026';
+  const secretSeed = randomSeed();
+  demoSeeds?.set(ldEvent.id, secretSeed);
   const round = 900100;
   const privKey = bls12_381.utils.randomPrivateKey();
   const pubKey = bls12_381.getPublicKey(privKey);

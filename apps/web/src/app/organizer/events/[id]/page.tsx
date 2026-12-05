@@ -57,6 +57,14 @@ interface LotteryRunState {
   status: string;
 }
 
+const SEED_STORAGE_PREFIX = 'fairdrop:lottery-seed:';
+
+function generateSecretSeed(): string {
+  const bytes = new Uint8Array(24);
+  crypto.getRandomValues(bytes);
+  return Array.from(bytes, (b) => b.toString(16).padStart(2, '0')).join('');
+}
+
 const ALLOWED_TRANSITIONS: Record<string, string[]> = {
   DRAFT: ['PUBLISHED', 'CANCELLED'],
   PUBLISHED: ['UPCOMING', 'REGISTRATION_OPEN', 'SALES_OPEN', 'CANCELLED'],
@@ -95,11 +103,11 @@ export default function OrganizerEventManagePage() {
   const [lottery, setLottery] = useState<LotteryRunState | null>(null);
   const [currentUserId, setCurrentUserId] = useState<string | null>(null);
 
-  const [secretSeed, setSecretSeed] = useState('fairdrop-organizer-secret-seed-2026');
+  const [secretSeed, setSecretSeed] = useState('');
   const [winnerQuota, setWinnerQuota] = useState(10);
   const [waitlistQuota, setWaitlistQuota] = useState(5);
   const [beaconRound, setBeaconRound] = useState(25000000);
-  const [revealSeed, setRevealSeed] = useState('fairdrop-organizer-secret-seed-2026');
+  const [revealSeed, setRevealSeed] = useState('');
 
   const [msg, setMsg] = useState('');
   const [err, setErr] = useState('');
@@ -131,7 +139,22 @@ export default function OrganizerEventManagePage() {
 
   useEffect(() => {
     refresh();
+    // Secret seed never leaves this browser until reveal: generate a fresh one, or restore the one saved at init.
+    const saved = window.localStorage.getItem(SEED_STORAGE_PREFIX + eventId);
+    setSecretSeed(generateSecretSeed());
+    setRevealSeed(saved ?? '');
   }, [eventId]);
+
+  async function loadDemoSeed() {
+    setErr('');
+    try {
+      const res = await apiFetch<{ secretSeed: string }>(`/api/events/${eventId}/lottery/demo-seed`);
+      setRevealSeed(res.secretSeed);
+      setMsg('已載入示範活動預先承諾的 Secret Seed（僅 Demo 模式提供）。');
+    } catch (e) {
+      setErr(e instanceof Error ? e.message : String(e));
+    }
+  }
 
   const isOrganizer = Boolean(currentUserId && ev && currentUserId === ev.organizerId);
 
@@ -168,8 +191,9 @@ export default function OrganizerEventManagePage() {
           expectedBeaconRound: Number(beaconRound),
         }),
       });
+      window.localStorage.setItem(SEED_STORAGE_PREFIX + eventId, secretSeed);
       setRevealSeed(secretSeed);
-      setMsg(`已建立 Seed Commitment：${res.seedCommitment.slice(0, 22)}... 請妥善保存 Secret Seed 以便開獎 Reveal。`);
+      setMsg(`已建立 Seed Commitment：${res.seedCommitment.slice(0, 22)}... Secret Seed 已存在本瀏覽器，請另外備份以便開獎時揭露。`);
       await refresh();
     } catch (e) {
       setErr(e instanceof Error ? e.message : String(e));
@@ -211,7 +235,11 @@ export default function OrganizerEventManagePage() {
           }),
         }
       );
-      setMsg(`公平抽籤已執行（狀態：${res.status}，中籤數：${res.winnerCount}），結果已不可修改。`);
+      setMsg(
+        res.status === 'COMPLETED'
+          ? `公平抽籤已執行（中籤數：${res.winnerCount}），結果已不可修改。`
+          : `揭露的 Secret Seed 與先前公開的 Commitment 不符，本次抽籤已依規則作廢（${res.status}）。`
+      );
       await refresh();
     } catch (e) {
       setErr(e instanceof Error ? e.message : String(e));
@@ -274,7 +302,7 @@ export default function OrganizerEventManagePage() {
       {currentUserId && !isOrganizer && (
         <div className="rounded-2xl border border-amber-500/30 bg-amber-500/10 p-4 text-xs text-amber-200">
           您目前登入的帳號（<span className="font-mono">{currentUserId}</span>）並非此活動建立者（
-          <span className="font-mono">{ev.organizerId}</span>）。活動狀態切換按鈕僅限原主辦方帳號操作（若是預載示範活動，主辦方帳號與目前示範帳號可能不同）。
+          <span className="font-mono">{ev.organizerId}</span>）。狀態切換與抽籤操作僅限原主辦方帳號（示範活動請切換為「主辦方」示範帳號）。
         </div>
       )}
 
@@ -368,14 +396,23 @@ export default function OrganizerEventManagePage() {
               <div className="font-semibold text-violet-300">步驟 1：初始化抽籤並公開 Seed Commitment</div>
               <div className="grid gap-3 sm:grid-cols-4">
                 <div className="sm:col-span-2">
-                  <label className="mb-1 block text-zinc-400">Secret Seed（至少 16 字元）</label>
-                  <input
-                    required
-                    minLength={16}
-                    value={secretSeed}
-                    onChange={(e) => setSecretSeed(e.target.value)}
-                    className="w-full rounded-lg border border-white/15 bg-black/40 px-3 py-2 font-mono text-white"
-                  />
+                  <label className="mb-1 block text-zinc-400">Secret Seed（已自動隨機產生，開獎前不會公開）</label>
+                  <div className="flex gap-2">
+                    <input
+                      required
+                      minLength={16}
+                      value={secretSeed}
+                      onChange={(e) => setSecretSeed(e.target.value)}
+                      className="w-full rounded-lg border border-white/15 bg-black/40 px-3 py-2 font-mono text-white"
+                    />
+                    <button
+                      type="button"
+                      onClick={() => setSecretSeed(generateSecretSeed())}
+                      className="shrink-0 rounded-lg border border-white/15 px-2.5 text-zinc-300 hover:bg-white/10"
+                    >
+                      重新產生
+                    </button>
+                  </div>
                 </div>
                 <div>
                   <label className="mb-1 block text-zinc-400">正取名額</label>
@@ -411,7 +448,7 @@ export default function OrganizerEventManagePage() {
                 </div>
                 <button
                   type="submit"
-                  disabled={busy || !currentUserId}
+                  disabled={busy || !isOrganizer}
                   className="rounded-xl bg-violet-600 px-4 py-2 font-medium text-white hover:bg-violet-500 disabled:opacity-50"
                 >
                   初始化 Seed Commitment
@@ -443,7 +480,7 @@ export default function OrganizerEventManagePage() {
 
               <div className="flex flex-wrap items-end gap-3 rounded-xl border border-white/10 bg-black/30 p-4">
                 <button
-                  disabled={busy || lottery.locked || !currentUserId}
+                  disabled={busy || lottery.locked || !isOrganizer}
                   onClick={handleLockParticipants}
                   className="rounded-xl border border-amber-500/40 bg-amber-500/15 px-4 py-2 font-medium text-amber-200 hover:bg-amber-500/25 disabled:opacity-40"
                 >
@@ -451,9 +488,17 @@ export default function OrganizerEventManagePage() {
                 </button>
 
                 <div className="flex-1 min-w-[240px]">
-                  <label className="mb-1 block text-zinc-400">步驟 4：輸入原 Secret Seed 進行 Reveal 並開獎</label>
+                  <label className="mb-1 flex items-center justify-between gap-2 text-zinc-400">
+                    <span>步驟 4：輸入原 Secret Seed 進行 Reveal 並開獎</span>
+                    {!revealSeed && lottery.status !== 'COMPLETED' && (
+                      <button type="button" onClick={loadDemoSeed} className="text-violet-300 underline">
+                        載入示範 Seed（Demo）
+                      </button>
+                    )}
+                  </label>
                   <input
                     value={revealSeed}
+                    placeholder="初始化時產生的 Secret Seed"
                     onChange={(e) => setRevealSeed(e.target.value)}
                     disabled={lottery.status === 'COMPLETED' || lottery.status === 'FAILED'}
                     className="w-full rounded-lg border border-white/15 bg-black/40 px-3 py-2 font-mono text-white disabled:opacity-50"
@@ -461,7 +506,7 @@ export default function OrganizerEventManagePage() {
                 </div>
 
                 <button
-                  disabled={busy || !currentUserId || lottery.status === 'COMPLETED'}
+                  disabled={busy || !isOrganizer || !revealSeed || lottery.status === 'COMPLETED'}
                   onClick={handleExecuteLottery}
                   className="rounded-xl bg-emerald-600 px-4 py-2 font-medium text-white hover:bg-emerald-500 disabled:opacity-40"
                 >

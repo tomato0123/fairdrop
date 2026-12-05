@@ -191,20 +191,7 @@ export function registerAuthRoutes(
 
     const body = (request.body ?? {}) as { persona?: 'alice' | 'bob' | 'organizer' };
     const persona = body.persona ?? 'alice';
-    const demoAddresses: Record<string, { evm: string; me: string }> = {
-      alice: {
-        evm: '0x1111111111111111111111111111111111111111',
-        me: 'me1demoalice000000000000000000000000001',
-      },
-      bob: {
-        evm: '0x2222222222222222222222222222222222222222',
-        me: 'me1demobob00000000000000000000000000002',
-      },
-      organizer: {
-        evm: '0x3333333333333333333333333333333333333333',
-        me: 'me1demoorganizer00000000000000000000003',
-      },
-    };
+    const demoAddresses: Record<string, { evm: string; me: string }> = DEMO_PERSONAS;
     const chosen = demoAddresses[persona] ?? demoAddresses.alice;
     const now = getNow();
     const user = await deps.store.upsertWalletUser({
@@ -254,3 +241,19 @@ export function registerAuthRoutes(
     });
   });
 }
+
+/** Fixed demo personas (ME_ID_MODE=demo only). Public placeholder addresses, not real wallets. */
+export const DEMO_PERSONAS = {
+  alice: {
+    evm: '0x1111111111111111111111111111111111111111',
+    me: 'me1demoalice000000000000000000000000001',
+  },
+  bob: {
+    evm: '0x2222222222222222222222222222222222222222',
+    me: 'me1demobob00000000000000000000000000002',
+  },
+  organizer: {
+    evm: '0x3333333333333333333333333333333333333333',
+    me: 'me1demoorganizer00000000000000000000003',
+  },
+} as const;

@@ -13,7 +13,7 @@ import Fastify, { type FastifyInstance } from 'fastify';
 import { loadApiConfig, type ApiConfig } from './config.js';
 import { InMemoryAuthStore, type AuthStore } from './lib/auth-store.js';
 import { redactObject } from './lib/logger.js';
-import { registerAuthRoutes } from './routes/auth.js';
+import { DEMO_PERSONAS, registerAuthRoutes } from './routes/auth.js';
 import { registerBlockchainRoutes } from './routes/blockchain.js';
 import { registerEventRoutes } from './routes/events.js';
 import { registerFastPassRoutes } from './routes/fastpass.js';
@@ -63,6 +63,7 @@ export async function buildServer(deps: ServerDeps = {}): Promise<FastifyInstanc
   const outbox = deps.outbox ?? new BlockchainOutboxService(noopBroadcaster);
   const lotteryRuns = deps.lotteryRuns ?? new Map<string, LotteryRunMemory>();
   const notifications = deps.notifications ?? new NotificationService();
+  const demoSeeds = new Map<string, string>();
   const expirySweeper = createExpirySweeper({
     eventService,
     allocationRepo,
@@ -105,9 +106,12 @@ export async function buildServer(deps: ServerDeps = {}): Promise<FastifyInstanc
     origin: config.WEB_ORIGIN,
     credentials: true,
   });
+  // Generous per-IP limit: a normal ticketing page polls several endpoints, and CORS preflights
+  // (OPTIONS) must not consume the budget.
   await app.register(rateLimit, {
-    max: 120,
+    max: 600,
     timeWindow: '1 minute',
+    allowList: (req) => req.method === 'OPTIONS',
   });
 
   app.get('/api/health', async () => ({
@@ -149,6 +153,7 @@ export async function buildServer(deps: ServerDeps = {}): Promise<FastifyInstanc
     notifications,
     authStore,
     config,
+    demoSeeds,
     now: deps.now,
   });
   registerTicketingRoutes(app, {
@@ -171,7 +176,18 @@ export async function buildServer(deps: ServerDeps = {}): Promise<FastifyInstanc
   registerBlockchainRoutes(app, { outbox, config });
 
   if (config.NODE_ENV !== 'test') {
-    seedDemoEvents({ eventService, lotteryRuns });
+    // In demo mode the seeded events belong to the "organizer" demo persona so its console works end-to-end.
+    let seedOrganizerId: string | undefined;
+    if (config.ME_ID_MODE === 'demo') {
+      const organizer = await authStore.upsertWalletUser({
+        evmAddress: DEMO_PERSONAS.organizer.evm,
+        meAddress: DEMO_PERSONAS.organizer.me,
+        addressType: 'eth',
+        now: new Date(),
+      });
+      seedOrganizerId = organizer.id;
+    }
+    seedDemoEvents({ eventService, lotteryRuns, organizerId: seedOrganizerId, demoSeeds });
 
     // PRD v2.1 §13.5: backend-run timeout jobs (payment deadline, qualification expiry, heartbeat grace)
     const sweepTimer = setInterval(() => {
