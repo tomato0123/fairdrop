@@ -75,10 +75,21 @@ export function registerTicketingRoutes(
     return deriveParticipantKey(deps.config.PARTICIPANT_HMAC_SECRET, eventId, userId);
   }
 
+  /** Attach human-readable event info so buyer pages never have to show raw IDs. */
+  function withEventInfo<T extends { eventId: string }>(item: T) {
+    try {
+      const ev = deps.eventService?.getEvent(item.eventId);
+      if (!ev) return item;
+      return { ...item, eventTitle: ev.title, eventDate: ev.eventDate, venue: ev.venue };
+    } catch {
+      return item;
+    }
+  }
+
   app.get('/api/orders', async (request, reply) => {
     const session = await requireSession(request, reply);
     if (!session) return;
-    return { items: deps.ticketingService.listOrdersByUser(session.userId) };
+    return { items: deps.ticketingService.listOrdersByUser(session.userId).map(withEventInfo) };
   });
 
   app.get('/api/orders/:id', async (request, reply) => {
@@ -171,8 +182,8 @@ export function registerTicketingRoutes(
         deps.notifications?.push({
           userId: session.userId,
           type: 'ORDER_CREATED',
-          title: '座位已鎖定保留（待模擬付款）',
-          body: `已保留 ${zoneName ?? ''} 座位 [${lockedSeats.map((s) => s.seatId).join(', ')}]，請於期限內完成 Demo 模擬付款。`,
+          title: '座位已保留，請完成付款',
+          body: `已保留 ${zoneName ?? ''} 座位 [${lockedSeats.map((s) => s.seatId).join(', ')}]，請於期限內完成付款。`,
         });
 
         return reply.code(201).send(order);
@@ -201,8 +212,8 @@ export function registerTicketingRoutes(
     deps.notifications?.push({
       userId: session.userId,
       type: 'ORDER_CREATED',
-      title: '訂單已建立（待模擬付款）',
-      body: `訂單 ${order.id.slice(0, 8)}... 已保留，請於期限內完成 Demo 模擬付款。`,
+      title: '訂單已建立，請完成付款',
+      body: `訂單 ${order.id.slice(0, 8)}... 已保留，請於期限內完成付款。`,
     });
 
     return reply.code(201).send(order);
@@ -239,8 +250,8 @@ export function registerTicketingRoutes(
       deps.notifications?.push({
         userId: session.userId,
         type: 'ORDER_CANCELLED',
-        title: '已主動取消購票訂單並釋出座位',
-        body: `訂單 ${cancelled.id.slice(0, 8)}... 已取消，座位 ${
+        title: '訂單已取消',
+        body: `座位 ${
           cancelled.seatIds?.join(', ') || '名額'
         } 已立即釋出${slotRelease?.promotedEntry ? '並自動遞補下一位候補者' : ''}。`,
       });
@@ -282,11 +293,11 @@ export function registerTicketingRoutes(
       deps.notifications?.push({
         userId: session.userId,
         type: parsed.data.outcome === 'SUCCESS' ? 'PAYMENT_SUCCESS' : 'PAYMENT_FAILED',
-        title: parsed.data.outcome === 'SUCCESS' ? 'Demo 模擬付款成功' : 'Demo 模擬付款失敗',
+        title: parsed.data.outcome === 'SUCCESS' ? '付款完成' : '付款未成功',
         body:
           parsed.data.outcome === 'SUCCESS'
             ? `已發行 ${res.tickets.length} 張電子票券，可至「我的票券」檢視 QR Code。`
-            : '模擬付款失敗，票券未發行。',
+            : '付款未成功，座位仍保留到付款期限，可再試一次或取消訂單。',
       });
 
       return reply.send(res);
@@ -316,8 +327,8 @@ export function registerTicketingRoutes(
       deps.notifications?.push({
         userId: session.userId,
         type: 'ORDER_REFUNDED',
-        title: 'Demo 模擬退款完成',
-        body: `訂單 ${id.slice(0, 8)}... 已標記為 REFUNDED，對應票券已同步撤銷（REVOKED）。`,
+        title: '退款完成',
+        body: '訂單已退款（示範環境為模擬退款），這筆訂單的票券已失效。',
       });
       return refunded;
     } catch (err) {
@@ -331,7 +342,7 @@ export function registerTicketingRoutes(
   app.get('/api/tickets', async (request, reply) => {
     const session = await requireSession(request, reply);
     if (!session) return;
-    return { items: deps.ticketingService.listTicketsByUser(session.userId) };
+    return { items: deps.ticketingService.listTicketsByUser(session.userId).map(withEventInfo) };
   });
 
   app.get('/api/tickets/:id', async (request, reply) => {
@@ -365,7 +376,11 @@ export function registerTicketingRoutes(
   app.get('/api/transfers', async (request, reply) => {
     const session = await requireSession(request, reply);
     if (!session) return;
-    return { items: deps.ticketingService.listTransfersForUser(session.userId) };
+    const items = deps.ticketingService.listTransfersForUser(session.userId).map((tr) => {
+      const ticket = deps.ticketingService.findTicketForDisplay(tr.ticketId);
+      return ticket ? withEventInfo({ ...tr, eventId: ticket.eventId, zoneName: ticket.zoneName, seatId: ticket.seatId }) : tr;
+    });
+    return { items };
   });
 
   app.post('/api/tickets/:id/transfer', async (request, reply) => {
@@ -426,8 +441,8 @@ export function registerTicketingRoutes(
       deps.notifications?.push({
         userId: resolvedToUserId,
         type: 'TRANSFER_INCOMING',
-        title: '收到官方票券轉讓邀請',
-        body: `有一張票券（${id.slice(0, 8)}...）等待您接受轉讓。`,
+        title: '有人轉讓票券給您',
+        body: '請到「我的票券」接受轉讓。',
       });
 
       return transfer;
@@ -453,8 +468,8 @@ export function registerTicketingRoutes(
       deps.notifications?.push({
         userId: session.userId,
         type: 'TRANSFER_ACCEPTED',
-        title: '已接收官方轉讓票券',
-        body: `票券已轉入您的帳戶（新版 Token Version v${res.ticket.tokenVersion}，原 QR 已失效）。`,
+        title: '已收到轉讓的票券',
+        body: '票券已加入「我的票券」，入場請使用新的 QR Code。',
       });
       deps.notifications?.push({
         userId: res.transfer.fromUserId,

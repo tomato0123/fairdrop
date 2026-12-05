@@ -2,15 +2,11 @@
 
 import Link from 'next/link';
 import { useParams } from 'next/navigation';
-import { QRCodeSVG } from 'qrcode.react';
 import { useEffect, useState } from 'react';
 import { StatusBadge } from '@/components/StatusBadge';
-import {
-  VenueTicketingPanel,
-  type PendingOrderItem,
-  type QueuePublicView,
-} from '@/components/VenueTicketingPanel';
+import type { PendingOrderItem, QueuePublicView } from '@/components/PurchaseWizard';
 import { apiFetch, notifyAuthChanged } from '@/lib/api';
+import { formatEventDate, summarizeTicketTypes } from '@/lib/ticket-summary';
 
 interface EventDetail {
   id: string;
@@ -52,14 +48,12 @@ export default function EventDetailPage() {
   const [ev, setEv] = useState<EventDetail | null>(null);
   const [loggedIn, setLoggedIn] = useState(false);
   const [currentUserId, setCurrentUserId] = useState<string | null>(null);
-  const [demoTools, setDemoTools] = useState(false);
   const [queueView, setQueueView] = useState<QueuePublicView | null>(null);
   const [activeOrder, setActiveOrder] = useState<PendingOrderItem | null>(null);
   const [lotteryInfo, setLotteryInfo] = useState<LotteryInfo | null>(null);
   const [participantKey, setParticipantKey] = useState<string | null>(null);
   const [orderId, setOrderId] = useState<string | null>(null);
   const [ticketId, setTicketId] = useState<string | null>(null);
-  const [qrPayload, setQrPayload] = useState<string | null>(null);
   const [msg, setMsg] = useState<string>('');
   const [err, setErr] = useState<string>('');
   const [busy, setBusy] = useState(false);
@@ -107,11 +101,8 @@ export default function EventDetailPage() {
         if (eventTicket) {
           setTicketId(eventTicket.id);
           setOrderId(eventTicket.orderId);
-          const qr = await apiFetch<Record<string, unknown>>(`/api/tickets/${eventTicket.id}/qr`);
-          setQrPayload(JSON.stringify(qr));
         } else {
           setTicketId(null);
-          setQrPayload(null);
         }
       } catch {
         setLoggedIn(false);
@@ -123,15 +114,6 @@ export default function EventDetailPage() {
       setErr(e instanceof Error ? e.message : String(e));
     }
   }
-
-  // Demo tools drawer: only when the server runs in demo mode AND the page is opened with ?demo=1.
-  useEffect(() => {
-    const wantDemo = new URLSearchParams(window.location.search).get('demo') === '1';
-    if (!wantDemo) return;
-    apiFetch<{ meIdMode: 'sdk' | 'demo' }>('/api/blockchain/network-status')
-      .then((n) => setDemoTools(n.meIdMode === 'demo'))
-      .catch(() => setDemoTools(false));
-  }, []);
 
   useEffect(() => {
     refreshAll();
@@ -167,12 +149,17 @@ export default function EventDetailPage() {
   }
 
   const fastPassOpen = ev.status === 'SALES_OPEN' || ev.status === 'PUBLISHED';
-  const totalQty = ev.ticketTypes.reduce((s, t) => s + t.totalQuantity, 0);
-  const fpQty = ev.ticketTypes.reduce((s, t) => s + t.fastPassQuota, 0);
-  const lotQty = ev.ticketTypes.reduce((s, t) => s + t.lotteryQuota, 0);
-  const priceRange = ev.ticketTypes.map((t) => Number(t.price));
-  const minPrice = Math.min(...priceRange);
-  const maxPrice = Math.max(...priceRange);
+  const sum = summarizeTicketTypes(ev.ticketTypes);
+  const demoQuery = typeof window !== 'undefined' && window.location.search.includes('demo=1') ? '?demo=1' : '';
+  const hasQueue =
+    queueView && !['CANCELLED', 'EXPIRED', 'ABANDONED'].includes(queueView.status);
+  const buyLabel = ticketId
+    ? '已購票，查看購票結果'
+    : activeOrder
+      ? '座位保留中，前往付款'
+      : hasQueue
+        ? '繼續購票'
+        : '立即購票';
 
   return (
     <div className="space-y-6">
@@ -193,8 +180,8 @@ export default function EventDetailPage() {
             <StatusBadge status={ev.allocationMode} />
             <StatusBadge status={ev.status} />
           </div>
-          <span className="font-mono text-xs text-zinc-400">
-            settingsHash: {ev.settingsHash.slice(0, 18)}...
+          <span className="font-mono text-[11px] text-zinc-500" title="活動規則雜湊值：發布後規則若被修改，此值就會改變">
+            規則指紋 {ev.settingsHash.slice(0, 10)}…
           </span>
         </div>
 
@@ -203,32 +190,67 @@ export default function EventDetailPage() {
           <p className="mt-2 text-sm leading-relaxed text-zinc-300">{ev.description}</p>
         </div>
 
-        <div className="grid gap-3 rounded-xl border border-white/10 bg-black/30 p-4 text-xs text-zinc-300 sm:grid-cols-3">
-          <div>場地：{ev.venue}</div>
+        <div className="grid gap-3 rounded-xl border border-white/10 bg-black/30 p-4 text-sm text-zinc-300 sm:grid-cols-2">
+          <div>時間：{formatEventDate(ev.eventDate)}</div>
+          <div>地點：{ev.venue}</div>
+          <div>票價：{sum.priceText}（示範價格）</div>
           <div>
-            票區：{ev.ticketTypes.length} 區 · NT$ {minPrice}
-            {maxPrice !== minPrice ? ` ~ ${maxPrice}` : ''}（Demo 模擬價）
+            名額：共 {sum.total} 張
+            {sum.fastPass > 0 && sum.lottery > 0 && `（先到先得 ${sum.fastPass}、抽籤 ${sum.lottery}）`}
           </div>
-          <div>
-            配額：總量 {totalQty}（FastPass {fpQty} / Lottery {lotQty}）
-          </div>
-          <div>身分政策：{ev.requireMeId ? '需 ME ID 一人一次驗證' : '一般錢包'}</div>
-          <div>每人每區購買上限：{Math.max(...ev.ticketTypes.map((t) => t.maxPerUser))} 張</div>
-          <div>
-            官方轉讓：{ev.allowTransfer ? `開放（上限 ${ev.maxTransfers} 次）` : '不開放'} · 回流：
-            {ev.timeoutPolicy}
-          </div>
+          <div>購票資格：{ev.requireMeId ? '需驗證 ME ID，每人一次' : '登入錢包即可'}</div>
+          <div>轉讓：{ev.allowTransfer ? `可官方轉讓 ${ev.maxTransfers} 次` : '不可轉讓'}</div>
         </div>
+
+        <table className="w-full text-left text-sm">
+          <thead className="text-xs text-zinc-500">
+            <tr>
+              <th className="py-1.5 font-normal">票區</th>
+              <th className="py-1.5 font-normal">票價</th>
+              <th className="py-1.5 font-normal">數量</th>
+              <th className="py-1.5 font-normal">每人限購</th>
+            </tr>
+          </thead>
+          <tbody className="divide-y divide-white/5 text-zinc-200">
+            {ev.ticketTypes.map((t) => (
+              <tr key={t.id}>
+                <td className="py-2">{t.name}</td>
+                <td className="py-2">NT$ {Number(t.price).toLocaleString()}</td>
+                <td className="py-2">{t.totalQuantity}</td>
+                <td className="py-2">{t.maxPerUser} 張</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
 
         {!loggedIn && (
           <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-violet-500/30 bg-violet-500/10 p-4 text-xs text-violet-200">
-            <span>參與排隊選位、抽籤報名或模擬購票前，請先連接錢包完成簽章登入。</span>
+            <span>購票或報名抽籤前，請先登入（連接錢包並驗證 ME ID）。</span>
             <Link
               href="/my/profile"
               className="rounded-lg bg-violet-600 px-3 py-1.5 font-medium text-white hover:bg-violet-500"
             >
               前往登入錢包 →
             </Link>
+          </div>
+        )}
+
+        {ev.allocationMode !== 'LUCKYDRAW' && (
+          <div className="flex flex-wrap items-center gap-3 rounded-xl border border-blue-500/25 bg-blue-500/5 p-4">
+            <Link
+              href={`/events/${ev.id}/buy${demoQuery}`}
+              aria-disabled={!fastPassOpen && !ticketId}
+              className={`rounded-xl px-6 py-3 text-sm font-semibold text-white ${
+                fastPassOpen || ticketId
+                  ? 'bg-blue-600 hover:bg-blue-500'
+                  : 'pointer-events-none bg-blue-600/40'
+              }`}
+            >
+              {fastPassOpen || ticketId ? buyLabel : '尚未開賣'}
+            </Link>
+            <span className="text-xs text-zinc-400">
+              {ev.allocationMode === 'HYBRID' ? '先到先得名額：' : ''}依送出順序公平分配，選位後保留座位等您付款。
+            </span>
           </div>
         )}
 
@@ -243,7 +265,7 @@ export default function EventDetailPage() {
             </div>
             {participantKey && (
               <div className="mt-2 break-all font-mono text-[11px] text-emerald-300">
-                您的活動匿名識別碼：{participantKey}
+                您已報名，本活動匿名識別碼：{participantKey.slice(0, 18)}…（開獎後可在驗證頁查詢結果）
               </div>
             )}
           </div>
@@ -281,13 +303,12 @@ export default function EventDetailPage() {
 
         {!fastPassOpen && ev.allocationMode !== 'LUCKYDRAW' && (
           <div className="text-xs text-amber-300">
-            原因說明：目前活動狀態為「{ev.status}」，尚未開放 FastPass 售票（主辦方須將狀態切換為
-            SALES_OPEN）。
+            目前尚未開賣，開賣後即可購票。
           </div>
         )}
         {ev.allocationMode !== 'FASTPASS' && !lotteryInfo && (
           <div className="text-xs text-amber-300">
-            原因說明：主辦方尚未於活動控制台初始化此活動的抽籤 Seed Commitment，暫時無法報名。
+            主辦方尚未開放抽籤報名。
           </div>
         )}
 
@@ -302,35 +323,8 @@ export default function EventDetailPage() {
           </div>
         )}
 
-        {qrPayload && (
-          <div className="mt-4 flex flex-col items-center gap-3 rounded-2xl border border-white/15 bg-white p-6 text-zinc-900 sm:w-fit">
-            <QRCodeSVG value={qrPayload} size={180} />
-            <div className="text-xs font-semibold">Ticket ID: {ticketId}</div>
-            <div className="text-[11px] text-zinc-500">Order: {orderId}（Demo 模擬付款）</div>
-            <div className="flex gap-3 pt-1 text-xs">
-              <Link href="/my/tickets" className="font-medium text-violet-600 hover:underline">
-                前往我的票券（驗票 / 轉讓）→
-              </Link>
-              <Link href="/my/orders" className="font-medium text-blue-600 hover:underline">
-                查看我的訂單 →
-              </Link>
-            </div>
-          </div>
-        )}
       </div>
 
-      {ev.allocationMode !== 'LUCKYDRAW' && (
-        <VenueTicketingPanel
-          eventId={ev.id}
-          fastPassOpen={fastPassOpen}
-          loggedIn={loggedIn}
-          queueView={queueView}
-          activeOrder={activeOrder}
-          hasIssuedTicket={Boolean(ticketId)}
-          demoTools={demoTools}
-          onStateChanged={refreshAll}
-        />
-      )}
     </div>
   );
 }

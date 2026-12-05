@@ -4,6 +4,7 @@ import Link from 'next/link';
 import { useEffect, useState } from 'react';
 import { StatusBadge } from '@/components/StatusBadge';
 import { apiFetch } from '@/lib/api';
+import { formatEventDate, summarizeTicketTypes } from '@/lib/ticket-summary';
 
 interface EventItem {
   id: string;
@@ -89,7 +90,7 @@ export default function EventsPage() {
       ) : (
         <div className="grid gap-5 md:grid-cols-2 lg:grid-cols-3">
           {events.map((ev) => {
-            const tt = ev.ticketTypes[0];
+            const sum = summarizeTicketTypes(ev.ticketTypes);
             return (
               <Link
                 key={ev.id}
@@ -105,10 +106,11 @@ export default function EventsPage() {
                   <p className="mt-1.5 line-clamp-2 text-xs text-zinc-400">{ev.description}</p>
                 </div>
                 <div className="mt-4 space-y-1 border-t border-white/10 pt-3 text-xs text-zinc-300">
+                  <div>{formatEventDate(ev.eventDate)}</div>
                   <div>{ev.venue}</div>
                   <div className="flex justify-between">
-                    <span>NT$ {tt?.price ?? '-'}</span>
-                    <span className="text-zinc-400">總配額 {tt?.totalQuantity ?? 0} 張</span>
+                    <span>{sum.priceText}</span>
+                    <span className="text-zinc-400">{sum.zones} 區 · 共 {sum.total} 張</span>
                   </div>
                 </div>
               </Link>

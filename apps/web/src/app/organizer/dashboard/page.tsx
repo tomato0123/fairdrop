@@ -4,11 +4,13 @@ import Link from 'next/link';
 import { useEffect, useState } from 'react';
 import { StatusBadge } from '@/components/StatusBadge';
 import { apiFetch } from '@/lib/api';
+import { formatEventDate, summarizeTicketTypes } from '@/lib/ticket-summary';
 
 interface EventItem {
   id: string;
   title: string;
   venue: string;
+  eventDate: string;
   allocationMode: string;
   status: string;
   settingsHash: string;
@@ -130,7 +132,7 @@ export default function OrganizerDashboardPage() {
         ) : (
           <div className="space-y-3 text-xs">
             {events.map((ev) => {
-              const tt = ev.ticketTypes[0];
+              const sum = summarizeTicketTypes(ev.ticketTypes);
               const isMine = me.user?.id === ev.organizerId;
               return (
                 <div
@@ -150,8 +152,7 @@ export default function OrganizerDashboardPage() {
                     </div>
                     <div className="text-zinc-400">
                       地點：{ev.venue}
-                      {tt &&
-                        ` · 票價 NT$${tt.price} · 總數 ${tt.totalQuantity}（FastPass ${tt.fastPassQuota} / 抽籤 ${tt.lotteryQuota}）`}
+                      {` · ${formatEventDate(ev.eventDate)} · ${sum.zones} 區 ${sum.priceText} · 共 ${sum.total} 張（先到先得 ${sum.fastPass} / 抽籤 ${sum.lottery}）`}
                     </div>
                     <div className="font-mono text-[11px] text-zinc-500">
                       settingsHash: {ev.settingsHash}

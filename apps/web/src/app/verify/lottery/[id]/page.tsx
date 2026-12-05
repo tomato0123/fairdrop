@@ -42,6 +42,8 @@ export default function VerifyLotteryPage() {
   const [netInfo, setNetInfo] = useState<ChainNetworkInfo | null>(null);
   const [queryKey, setQueryKey] = useState('');
   const [proofJson, setProofJson] = useState<string | null>(null);
+  const [proofSummary, setProofSummary] = useState<{ ok: boolean; text: string } | null>(null);
+  const [myKey, setMyKey] = useState<string | null>(null);
   const [copied, setCopied] = useState<string>('');
   const [error, setError] = useState<string>('');
 
@@ -49,6 +51,9 @@ export default function VerifyLotteryPage() {
     apiFetch<LotteryBundle>(`/api/events/${params.id}/lottery/verify-bundle`)
       .then(setBundle)
       .catch((e) => setError(e.message));
+    apiFetch<{ myParticipantKey?: string }>(`/api/events/${params.id}/lottery`)
+      .then((l) => setMyKey(l.myParticipantKey ?? null))
+      .catch(() => setMyKey(null));
     apiFetch<ChainNetworkInfo>('/api/blockchain/network-status')
       .then(setNetInfo)
       .catch(() => setNetInfo(null));
@@ -71,14 +76,34 @@ export default function VerifyLotteryPage() {
     URL.revokeObjectURL(url);
   }
 
-  async function lookupProof() {
-    if (!queryKey.trim()) return;
+  function resultOf(key: string): string {
+    const k = key.toLowerCase();
+    if (!bundle) return '';
+    if (bundle.winners.some((w) => w.toLowerCase() === k)) return '正取（中籤）';
+    if (bundle.waitlist?.some((w) => w.toLowerCase() === k)) return '候補';
+    return '未中籤';
+  }
+
+  async function lookupProof(keyArg?: string) {
+    const key = (keyArg ?? queryKey).trim();
+    if (!key) return;
+    setQueryKey(key);
+    setProofSummary(null);
+    setProofJson(null);
     try {
-      const res = await apiFetch<Record<string, unknown>>(
-        `/api/events/${params.id}/lottery/proof/${encodeURIComponent(queryKey.trim())}`
+      const res = await apiFetch<{ root: string; proof: unknown[] }>(
+        `/api/events/${params.id}/lottery/proof/${encodeURIComponent(key)}`
       );
+      const rootMatches = bundle ? res.root.toLowerCase() === bundle.participantMerkleRoot.toLowerCase() : false;
+      setProofSummary({
+        ok: rootMatches,
+        text: rootMatches
+          ? `此識別碼確實在已鎖定的報名名單中（Merkle Proof 共 ${res.proof.length} 層，與公開的名單 Root 一致）。抽籤結果：${resultOf(key)}`
+          : 'Proof 的 Root 與公開名單 Root 不一致，請下載 Bundle 自行重算。',
+      });
       setProofJson(JSON.stringify(res, null, 2));
     } catch (e) {
+      setProofSummary({ ok: false, text: '查無此識別碼：它不在本場抽籤的報名名單中。' });
       setProofJson(e instanceof Error ? e.message : String(e));
     }
   }
@@ -185,6 +210,21 @@ export default function VerifyLotteryPage() {
         </div>
       </div>
 
+      {myKey && (
+        <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-violet-500/30 bg-violet-500/10 p-5">
+          <div>
+            <div className="text-xs text-violet-200/80">我的抽籤結果</div>
+            <div className="mt-1 text-lg font-bold text-white">{resultOf(myKey)}</div>
+          </div>
+          <button
+            onClick={() => lookupProof(myKey)}
+            className="rounded-xl border border-violet-400/40 px-3 py-2 text-xs text-violet-100 hover:bg-violet-500/20"
+          >
+            驗證我在名單中
+          </button>
+        </div>
+      )}
+
       <div className="grid gap-5 md:grid-cols-2">
         <div className="rounded-2xl border border-white/10 bg-[#12121c] p-5 space-y-3">
           <h2 className="text-sm font-semibold text-white">
@@ -197,7 +237,7 @@ export default function VerifyLotteryPage() {
                   #{i + 1} {w}
                 </span>
                 <button
-                  onClick={() => setQueryKey(w)}
+                  onClick={() => lookupProof(w)}
                   className="shrink-0 text-[10px] text-zinc-400 hover:text-white"
                 >
                   查 Proof
@@ -218,12 +258,23 @@ export default function VerifyLotteryPage() {
               className="flex-1 rounded-xl border border-white/15 bg-black/30 px-3 py-2 font-mono text-xs text-white"
             />
             <button
-              onClick={lookupProof}
+              onClick={() => lookupProof()}
               className="rounded-xl bg-violet-600 px-3 py-2 text-xs font-medium text-white hover:bg-violet-500"
             >
               查詢
             </button>
           </div>
+          {proofSummary && (
+            <div
+              className={`rounded-xl border p-3 text-xs ${
+                proofSummary.ok
+                  ? 'border-emerald-500/30 bg-emerald-500/10 text-emerald-200'
+                  : 'border-amber-500/30 bg-amber-500/10 text-amber-200'
+              }`}
+            >
+              {proofSummary.text}
+            </div>
+          )}
           {proofJson && (
             <pre className="max-h-40 overflow-auto rounded-xl bg-black/40 p-3 font-mono text-[11px] text-zinc-200">
               {proofJson}

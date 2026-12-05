@@ -57,6 +57,17 @@ interface LotteryRunState {
   status: string;
 }
 
+const CHECKIN_RESULT: Record<string, { text: string; ok: boolean }> = {
+  CHECKED_IN: { text: '驗票成功，可以入場', ok: true },
+  ALREADY_CHECKED_IN: { text: '此票已入場過，請勿重複放行', ok: false },
+  STALE_TRANSFERRED_TOKEN: { text: '此 QR Code 已因轉讓失效（舊票）', ok: false },
+  INVALID_SIGNATURE: { text: 'QR Code 簽章不正確，疑似偽造', ok: false },
+  WRONG_EVENT_SCANNER: { text: '這張票不是本場活動的票', ok: false },
+  TICKET_REVOKED: { text: '此票已被撤銷', ok: false },
+  TICKET_EXPIRED: { text: '此票已過期', ok: false },
+  TICKET_NOT_FOUND: { text: '查無此票', ok: false },
+};
+
 const SEED_STORAGE_PREFIX = 'fairdrop:lottery-seed:';
 
 function generateSecretSeed(): string {
@@ -109,6 +120,8 @@ export default function OrganizerEventManagePage() {
   const [beaconRound, setBeaconRound] = useState(25000000);
   const [revealSeed, setRevealSeed] = useState('');
 
+  const [qrInput, setQrInput] = useState('');
+  const [checkIn, setCheckIn] = useState<{ text: string; ok: boolean } | null>(null);
   const [msg, setMsg] = useState('');
   const [err, setErr] = useState('');
   const [busy, setBusy] = useState(false);
@@ -248,6 +261,24 @@ export default function OrganizerEventManagePage() {
     }
   }
 
+  async function handleCheckIn() {
+    setCheckIn(null);
+    try {
+      const qr = JSON.parse(qrInput);
+      const res = await apiFetch<{ ok: boolean; result: string }>('/api/check-in/verify', {
+        method: 'POST',
+        body: JSON.stringify({ qr, scannerEventId: eventId, scannerId: 'organizer-web-gate' }),
+      });
+      setCheckIn(CHECKIN_RESULT[res.result] ?? { text: `驗票未通過（${res.result}）`, ok: res.ok });
+      await refresh();
+    } catch (e) {
+      setCheckIn({
+        text: e instanceof SyntaxError ? 'QR 內容格式不正確' : e instanceof Error ? e.message : String(e),
+        ok: false,
+      });
+    }
+  }
+
   if (!ev) {
     return (
       <div className="rounded-2xl border border-white/10 bg-[#12121c] p-6 text-sm text-zinc-300">
@@ -375,6 +406,43 @@ export default function OrganizerEventManagePage() {
           )}
         </div>
       </div>
+
+      {/* 現場驗票 */}
+      {isOrganizer && (
+        <div className="rounded-2xl border border-white/10 bg-[#12121c] p-5 space-y-3">
+          <h2 className="text-sm font-semibold text-white">現場驗票</h2>
+          <p className="text-xs text-zinc-400">
+            正式環境由入口掃描器讀取觀眾的 QR Code；示範時可在「我的票券」複製 QR 內容貼到這裡。同一張票只能入場一次，轉讓後的舊碼會被拒絕。
+          </p>
+          <textarea
+            rows={3}
+            placeholder='貼上 QR 內容（{"ticketId":...}）'
+            value={qrInput}
+            onChange={(e) => setQrInput(e.target.value)}
+            className="w-full rounded-xl border border-white/15 bg-black/30 px-3 py-2 font-mono text-xs text-white"
+          />
+          <div className="flex flex-wrap items-center gap-3">
+            <button
+              disabled={!qrInput.trim()}
+              onClick={handleCheckIn}
+              className="rounded-xl bg-emerald-600 px-4 py-2 text-xs font-medium text-white hover:bg-emerald-500 disabled:opacity-40"
+            >
+              驗票
+            </button>
+            {checkIn && (
+              <span
+                className={`rounded-lg border px-3 py-1.5 text-xs font-medium ${
+                  checkIn.ok
+                    ? 'border-emerald-500/40 bg-emerald-500/15 text-emerald-200'
+                    : 'border-rose-500/40 bg-rose-500/15 text-rose-200'
+                }`}
+              >
+                {checkIn.text}
+              </span>
+            )}
+          </div>
+        </div>
+      )}
 
       {/* LuckyDraw Commit-Reveal 抽籤控制台 */}
       {(ev.allocationMode === 'HYBRID' || ev.allocationMode === 'LUCKYDRAW') && (

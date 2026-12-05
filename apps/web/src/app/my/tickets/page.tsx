@@ -3,12 +3,17 @@
 import Link from 'next/link';
 import { QRCodeSVG } from 'qrcode.react';
 import { useEffect, useState } from 'react';
-import { StatusBadge } from '@/components/StatusBadge';
 import { apiFetch, notifyAuthChanged } from '@/lib/api';
+import { formatEventDate } from '@/lib/ticket-summary';
 
 interface TicketItem {
   id: string;
   eventId: string;
+  eventTitle?: string;
+  eventDate?: string;
+  venue?: string;
+  zoneName?: string;
+  seatId?: string;
   orderId: string;
   tokenVersion: number;
   ticketStatus: string;
@@ -23,37 +28,39 @@ interface TransferItem {
   fromUserId: string;
   toUserId: string;
   status: string;
-  prevTokenVersion: number;
-  newTokenVersion?: number;
+  eventTitle?: string;
+  zoneName?: string;
+  seatId?: string;
 }
+
+const TICKET_STATUS: Record<string, { text: string; cls: string }> = {
+  VALID: { text: '可使用', cls: 'border-emerald-500/40 bg-emerald-500/15 text-emerald-200' },
+  USED: { text: '已入場', cls: 'border-blue-500/40 bg-blue-500/15 text-blue-200' },
+  REVOKED: { text: '已失效', cls: 'border-rose-500/40 bg-rose-500/15 text-rose-200' },
+};
 
 export default function MyTicketsPage() {
   const [userId, setUserId] = useState<string | null>(null);
-  const [userAddress, setUserAddress] = useState<string>('');
+  const [loaded, setLoaded] = useState(false);
   const [meIdMode, setMeIdMode] = useState<'sdk' | 'demo'>('sdk');
   const [tickets, setTickets] = useState<TicketItem[]>([]);
   const [transfers, setTransfers] = useState<TransferItem[]>([]);
-  const [activeQr, setActiveQr] = useState<{ ticketId: string; eventId: string; json: string } | null>(
-    null
-  );
+  const [qrByTicket, setQrByTicket] = useState<Record<string, string>>({});
   const [toAddress, setToAddress] = useState('');
   const [transferTargetId, setTransferTargetId] = useState<string | null>(null);
-  const [qrInput, setQrInput] = useState('');
-  const [scannerEventId, setScannerEventId] = useState('');
-  const [scanResult, setScanResult] = useState<string>('');
+  const [copied, setCopied] = useState('');
   const [msg, setMsg] = useState('');
   const [err, setErr] = useState('');
 
   async function loadAll() {
     try {
       const [me, net] = await Promise.all([
-        apiFetch<{ user: { id: string; address: string } }>('/api/auth/me'),
+        apiFetch<{ user: { id: string } }>('/api/auth/me'),
         apiFetch<{ meIdMode: 'sdk' | 'demo' }>('/api/blockchain/network-status').catch(() => ({
           meIdMode: 'sdk' as const,
         })),
       ]);
       setUserId(me.user.id);
-      setUserAddress(me.user.address);
       setMeIdMode(net.meIdMode);
       const [tRes, trRes] = await Promise.all([
         apiFetch<{ items: TicketItem[] }>('/api/tickets'),
@@ -63,9 +70,10 @@ export default function MyTicketsPage() {
       setTransfers(trRes.items);
     } catch {
       setUserId(null);
-      setUserAddress('');
       setTickets([]);
       setTransfers([]);
+    } finally {
+      setLoaded(true);
     }
   }
 
@@ -73,14 +81,17 @@ export default function MyTicketsPage() {
     loadAll();
   }, []);
 
-  async function showQr(t: TicketItem) {
+  async function toggleQr(t: TicketItem) {
     setErr('');
+    if (qrByTicket[t.id]) {
+      const next = { ...qrByTicket };
+      delete next[t.id];
+      setQrByTicket(next);
+      return;
+    }
     try {
       const qr = await apiFetch<Record<string, unknown>>(`/api/tickets/${t.id}/qr`);
-      const json = JSON.stringify(qr, null, 2);
-      setActiveQr({ ticketId: t.id, eventId: t.eventId, json });
-      setQrInput(json);
-      setScannerEventId(t.eventId);
+      setQrByTicket({ ...qrByTicket, [t.id]: JSON.stringify(qr) });
     } catch (e) {
       setErr(e instanceof Error ? e.message : String(e));
     }
@@ -97,7 +108,7 @@ export default function MyTicketsPage() {
       setTransferTargetId(null);
       setToAddress('');
       notifyAuthChanged();
-      setMsg('已送出官方轉讓邀請！待受讓人接受轉讓後，舊版 QR Code 將立即失效。');
+      setMsg('已送出轉讓邀請。對方接受後票券才會轉出，您手上的 QR Code 同時失效。');
       loadAll();
     } catch (e) {
       setErr(e instanceof Error ? e.message : String(e));
@@ -108,232 +119,177 @@ export default function MyTicketsPage() {
     setErr('');
     setMsg('');
     try {
-      await apiFetch(`/api/transfers/${transferId}/accept`, {
-        method: 'POST',
-        body: JSON.stringify({}),
-      });
+      await apiFetch(`/api/transfers/${transferId}/accept`, { method: 'POST', body: JSON.stringify({}) });
       notifyAuthChanged();
-      setMsg('已接受官方轉讓！票券已轉入您的帳戶，Token Version 已遞增，原持有人舊 QR 已失效。');
+      setMsg('已接受轉讓，票券已加入您的票夾；原持有人的舊 QR Code 已失效。');
       loadAll();
     } catch (e) {
       setErr(e instanceof Error ? e.message : String(e));
     }
   }
 
-  async function handleVerifyCheckIn() {
-    setScanResult('');
-    try {
-      const qr = JSON.parse(qrInput);
-      const res = await apiFetch<{ ok: boolean; result: string }>('/api/check-in/verify', {
-        method: 'POST',
-        body: JSON.stringify({
-          qr,
-          scannerEventId,
-          scannerId: 'web-gate-scanner-1',
-        }),
-      });
-      setScanResult(JSON.stringify(res, null, 2));
-      loadAll();
-    } catch (e) {
-      setScanResult(e instanceof Error ? e.message : String(e));
-    }
+  function copyQr(ticketId: string) {
+    navigator.clipboard?.writeText(qrByTicket[ticketId] ?? '');
+    setCopied(ticketId);
+    setTimeout(() => setCopied(''), 1500);
   }
 
-  const incomingPending = transfers.filter(
-    (tr) => tr.status === 'PENDING' && tr.toUserId === userId
+  const incomingPending = transfers.filter((tr) => tr.status === 'PENDING' && tr.toUserId === userId);
+  const outgoingPending = new Set(
+    transfers.filter((tr) => tr.status === 'PENDING' && tr.fromUserId === userId).map((tr) => tr.ticketId)
   );
 
   return (
-    <div className="space-y-6">
-      <div className="flex flex-wrap items-center justify-between gap-2">
-        <div>
-          <h1 className="text-2xl font-bold text-white">我的電子票券 & 現場 QR 驗票</h1>
-          <p className="text-xs text-zinc-400">
-            QR Payload 僅包含 ticketId、隨機 nonce、tokenVersion 與 HMAC 簽章（零個資）。
-            {userAddress && (
-              <span className="ml-2 font-mono text-emerald-300">目前帳號：{userAddress}</span>
-            )}
-          </p>
-        </div>
+    <div className="mx-auto max-w-3xl space-y-6">
+      <div>
+        <h1 className="text-2xl font-bold text-white">我的票券</h1>
+        <p className="mt-1 text-xs text-zinc-400">入場時出示 QR Code。QR Code 只包含票券編號與防偽簽章，不含任何個人資料。</p>
       </div>
 
-      {!userId && (
+      {loaded && !userId && (
         <div className="rounded-2xl border border-violet-500/30 bg-violet-500/10 p-5 text-sm text-violet-200">
-          請先至{' '}
+          請先{' '}
           <Link href="/my/profile" className="font-semibold underline">
-            個人中心連接錢包登入
+            登入
           </Link>{' '}
-          以檢視您的票券與官方轉讓紀錄。
+          以查看您的票券。
         </div>
       )}
 
       {msg && (
-        <div className="rounded-xl border border-emerald-500/30 bg-emerald-500/10 p-3 text-xs text-emerald-200">
-          {msg}
-        </div>
+        <div className="rounded-xl border border-emerald-500/30 bg-emerald-500/10 p-3 text-sm text-emerald-200">{msg}</div>
       )}
-      {err && (
-        <div className="rounded-xl border border-red-500/30 bg-red-500/10 p-3 text-xs text-red-200">
-          {err}
-        </div>
-      )}
+      {err && <div className="rounded-xl border border-red-500/30 bg-red-500/10 p-3 text-sm text-red-200">{err}</div>}
 
       {incomingPending.length > 0 && (
-        <div className="rounded-2xl border border-sky-500/30 bg-sky-500/10 p-5 space-y-3">
-          <h2 className="text-sm font-semibold text-sky-200">待接受的官方票券轉讓</h2>
+        <div className="space-y-3 rounded-2xl border border-sky-500/30 bg-sky-500/10 p-5">
+          <h2 className="text-sm font-semibold text-sky-200">有人轉讓票券給您</h2>
           {incomingPending.map((tr) => (
-            <div
-              key={tr.id}
-              className="flex flex-wrap items-center justify-between gap-3 rounded-xl bg-black/30 p-3 text-xs"
-            >
-              <div>
-                票券 <span className="font-mono">{tr.ticketId.slice(0, 12)}...</span>（目前版本 v
-                {tr.prevTokenVersion}）
+            <div key={tr.id} className="flex flex-wrap items-center justify-between gap-3 rounded-xl bg-black/30 p-3 text-sm">
+              <div className="text-zinc-200">
+                {tr.eventTitle ?? '活動票券'}
+                <span className="ml-2 text-xs text-zinc-400">{[tr.zoneName, tr.seatId].filter(Boolean).join(' ')}</span>
               </div>
               <button
                 onClick={() => acceptTransfer(tr.id)}
-                className="rounded-lg bg-sky-600 px-3 py-1.5 font-medium text-white hover:bg-sky-500"
+                className="rounded-lg bg-sky-600 px-3 py-1.5 text-xs font-medium text-white hover:bg-sky-500"
               >
-                接受官方轉讓
+                接受轉讓
               </button>
             </div>
           ))}
         </div>
       )}
 
-      <div className="grid gap-6 lg:grid-cols-2">
-        <div className="space-y-4">
-          <h2 className="text-lg font-semibold text-white">持有票券列表（{tickets.length}）</h2>
-          {tickets.length === 0 ? (
-            <div className="rounded-2xl border border-white/10 bg-[#12121c] p-6 text-xs text-zinc-400">
-              尚無票券。請至活動頁透過 FastPass 或抽籤購票。
-            </div>
-          ) : (
-            tickets.map((t) => (
-              <div
-                key={t.id}
-                className="rounded-2xl border border-white/10 bg-[#12121c] p-5 space-y-3"
-              >
-                <div className="flex flex-wrap items-center justify-between gap-2">
-                  <StatusBadge status={t.ticketStatus} />
-                  <span className="font-mono text-xs text-zinc-400">
-                    Version v{t.tokenVersion} · 已轉讓 {t.transferCount}/{t.maxTransfers}
-                  </span>
-                </div>
-                <div className="font-mono text-xs text-zinc-300">Ticket: {t.id}</div>
-                <div className="font-mono text-[11px] text-zinc-500">Event: {t.eventId}</div>
+      {userId && tickets.length === 0 && (
+        <div className="rounded-2xl border border-white/10 bg-[#12121c] p-8 text-center text-sm text-zinc-400">
+          目前沒有票券。
+          <Link href="/events" className="ml-1 text-violet-300 underline">
+            去看看活動
+          </Link>
+        </div>
+      )}
 
-                <div className="flex flex-wrap gap-2 pt-1">
-                  <button
-                    onClick={() => showQr(t)}
-                    className="rounded-xl bg-violet-600 px-3 py-1.5 text-xs font-medium text-white hover:bg-violet-500"
-                  >
-                    產生 / 顯示入場 QR Code
-                  </button>
-                  <button
-                    disabled={t.ticketStatus !== 'VALID' || t.transferCount >= t.maxTransfers}
-                    onClick={() =>
-                      setTransferTargetId(transferTargetId === t.id ? null : t.id)
-                    }
-                    className="rounded-xl border border-white/15 bg-white/5 px-3 py-1.5 text-xs text-zinc-200 hover:bg-white/10 disabled:cursor-not-allowed disabled:opacity-40"
-                  >
-                    官方轉讓
-                  </button>
-                </div>
-
-                {(t.ticketStatus !== 'VALID' || t.transferCount >= t.maxTransfers) && (
-                  <div className="text-[11px] text-zinc-400">
-                    不可轉讓原因：
-                    {t.ticketStatus === 'USED'
-                      ? '票券已於現場核銷入場（USED）'
-                      : t.ticketStatus === 'REVOKED'
-                        ? '票券已撤銷（REVOKED）'
-                        : '已達主辦方設定之最大轉讓次數上限'}
+      <div className="space-y-4">
+        {tickets.map((t) => {
+          const st = TICKET_STATUS[t.ticketStatus] ?? { text: t.ticketStatus, cls: 'border-white/15 text-zinc-200' };
+          const canTransfer = t.ticketStatus === 'VALID' && t.transferCount < t.maxTransfers && !outgoingPending.has(t.id);
+          const qr = qrByTicket[t.id];
+          return (
+            <div key={t.id} className="overflow-hidden rounded-2xl border border-white/10 bg-[#12121c]">
+              <div className="flex flex-wrap items-start justify-between gap-3 p-5">
+                <div className="space-y-1">
+                  <div className="text-base font-semibold text-white">{t.eventTitle ?? '活動票券'}</div>
+                  <div className="text-xs text-zinc-400">
+                    {formatEventDate(t.eventDate)}
+                    {t.venue ? ` · ${t.venue}` : ''}
                   </div>
-                )}
+                  <div className="pt-1 text-sm text-zinc-200">
+                    {t.zoneName ?? '一般票區'}
+                    {t.seatId && <span className="ml-2 font-mono font-semibold text-white">{t.seatId}</span>}
+                  </div>
+                </div>
+                <span className={`rounded-full border px-3 py-1 text-xs font-medium ${st.cls}`}>{st.text}</span>
+              </div>
 
-                {transferTargetId === t.id && (
-                  <div className="mt-2 space-y-2 rounded-xl bg-black/30 p-3">
-                    <div className="flex gap-2">
-                      <input
-                        type="text"
-                        placeholder="輸入受讓人錢包地址 (0x...)"
-                        value={toAddress}
-                        onChange={(e) => setToAddress(e.target.value)}
-                        className="flex-1 rounded-lg border border-white/15 bg-black/40 px-2.5 py-1.5 font-mono text-xs text-white"
-                      />
+              <div className="flex flex-wrap gap-2 border-t border-white/10 px-5 py-3">
+                <button
+                  disabled={t.ticketStatus !== 'VALID'}
+                  onClick={() => toggleQr(t)}
+                  className="rounded-xl bg-violet-600 px-4 py-2 text-xs font-medium text-white hover:bg-violet-500 disabled:opacity-40"
+                >
+                  {qr ? '收起 QR Code' : '顯示入場 QR Code'}
+                </button>
+                <button
+                  disabled={!canTransfer}
+                  onClick={() => setTransferTargetId(transferTargetId === t.id ? null : t.id)}
+                  className="rounded-xl border border-white/15 px-4 py-2 text-xs text-zinc-200 hover:bg-white/10 disabled:opacity-40"
+                >
+                  轉讓給朋友
+                </button>
+                <span className="self-center text-[11px] text-zinc-500">
+                  {outgoingPending.has(t.id)
+                    ? '轉讓邀請已送出，等待對方接受'
+                    : t.ticketStatus === 'VALID'
+                      ? `還可轉讓 ${Math.max(0, t.maxTransfers - t.transferCount)} 次`
+                      : ''}
+                </span>
+              </div>
+
+              {qr && (
+                <div className="flex flex-col items-center gap-2 border-t border-white/10 bg-white p-5 text-zinc-900">
+                  <QRCodeSVG value={qr} size={184} />
+                  <div className="text-xs text-zinc-500">入場時出示此 QR Code；票券轉讓後舊碼會失效</div>
+                  {meIdMode === 'demo' && (
+                    <button onClick={() => copyQr(t.id)} className="text-[11px] text-violet-600 underline">
+                      {copied === t.id ? '已複製' : '複製 QR 內容（示範：貼到主辦方驗票頁）'}
+                    </button>
+                  )}
+                </div>
+              )}
+
+              {transferTargetId === t.id && (
+                <div className="space-y-2 border-t border-white/10 bg-black/30 p-4">
+                  <div className="text-xs text-zinc-400">輸入對方的錢包地址。對方接受後票券才會轉出。</div>
+                  <div className="flex gap-2">
+                    <input
+                      type="text"
+                      placeholder="0x..."
+                      value={toAddress}
+                      onChange={(e) => setToAddress(e.target.value)}
+                      className="flex-1 rounded-lg border border-white/15 bg-black/40 px-3 py-2 font-mono text-xs text-white"
+                    />
+                    <button
+                      disabled={!toAddress}
+                      onClick={() => requestTransfer(t.id)}
+                      className="rounded-lg bg-emerald-600 px-4 py-2 text-xs font-medium text-white hover:bg-emerald-500 disabled:opacity-40"
+                    >
+                      送出邀請
+                    </button>
+                  </div>
+                  {meIdMode === 'demo' && (
+                    <div className="flex flex-wrap gap-2 text-[11px]">
                       <button
-                        onClick={() => requestTransfer(t.id)}
-                        className="rounded-lg bg-emerald-600 px-3 py-1.5 text-xs font-medium text-white hover:bg-emerald-500"
+                        type="button"
+                        onClick={() => setToAddress('0x2222222222222222222222222222222222222222')}
+                        className="rounded bg-amber-500/20 px-2 py-0.5 text-amber-200 hover:bg-amber-500/30"
                       >
-                        送出
+                        填入 Bob 示範地址
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setToAddress('0x1111111111111111111111111111111111111111')}
+                        className="rounded bg-amber-500/20 px-2 py-0.5 text-amber-200 hover:bg-amber-500/30"
+                      >
+                        填入 Alice 示範地址
                       </button>
                     </div>
-                    {meIdMode === 'demo' && (
-                      <div className="flex flex-wrap gap-2 text-[11px]">
-                        <button
-                          type="button"
-                          onClick={() => setToAddress('0x2222222222222222222222222222222222222222')}
-                          className="rounded bg-amber-500/20 px-2 py-0.5 text-amber-200 hover:bg-amber-500/30"
-                        >
-                          填入 Bob 示範地址
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => setToAddress('0x1111111111111111111111111111111111111111')}
-                          className="rounded bg-amber-500/20 px-2 py-0.5 text-amber-200 hover:bg-amber-500/30"
-                        >
-                          填入 Alice 示範地址
-                        </button>
-                      </div>
-                    )}
-                  </div>
-                )}
-              </div>
-            ))
-          )}
-
-          {activeQr && (
-            <div className="flex flex-col items-center gap-3 rounded-2xl border border-white/15 bg-white p-5 text-zinc-900">
-              <QRCodeSVG value={activeQr.json} size={176} />
-              <div className="text-xs font-semibold">Ticket: {activeQr.ticketId.slice(0, 14)}...</div>
-              <div className="text-[11px] text-zinc-500">已自動帶入右側驗票模擬器</div>
+                  )}
+                </div>
+              )}
             </div>
-          )}
-        </div>
-
-        <div className="rounded-2xl border border-white/10 bg-[#12121c] p-6 space-y-4 h-fit">
-          <h2 className="text-lg font-semibold text-white">現場入口 QR 驗票模擬器</h2>
-          <p className="text-xs text-zinc-400">
-            模擬現場工作人員掃描 QR Code：第一次核銷回傳 <code>CHECKED_IN</code>，重複掃描回傳{' '}
-            <code>ALREADY_CHECKED_IN</code>，轉讓後掃舊碼回傳 <code>STALE_TRANSFERRED_TOKEN</code>。
-          </p>
-          <input
-            type="text"
-            placeholder="輸入活動 Event ID..."
-            value={scannerEventId}
-            onChange={(e) => setScannerEventId(e.target.value)}
-            className="w-full rounded-xl border border-white/15 bg-black/30 px-3 py-2 font-mono text-xs text-white"
-          />
-          <textarea
-            rows={6}
-            placeholder='貼上 QR JSON Payload ({"ticketId":...})'
-            value={qrInput}
-            onChange={(e) => setQrInput(e.target.value)}
-            className="w-full rounded-xl border border-white/15 bg-black/30 px-3 py-2 font-mono text-xs text-white"
-          />
-          <button
-            onClick={handleVerifyCheckIn}
-            className="w-full rounded-xl bg-emerald-600 px-4 py-2.5 text-sm font-medium text-white hover:bg-emerald-500"
-          >
-            執行原子驗票核銷（Check-in）
-          </button>
-          {scanResult && (
-            <pre className="overflow-x-auto rounded-xl bg-black/40 p-3 font-mono text-xs text-emerald-300">
-              {scanResult}
-            </pre>
-          )}
-        </div>
+          );
+        })}
       </div>
     </div>
   );

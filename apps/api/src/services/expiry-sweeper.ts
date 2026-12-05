@@ -58,7 +58,7 @@ export function createExpirySweeper(deps: {
         userId: o.userId,
         type: 'ORDER_EXPIRED',
         title: '付款期限屆滿，保留座位已釋出',
-        body: `訂單 ${o.id.slice(0, 8)}... 逾時未付款（EXPIRED），座位 ${
+        body: `訂單逾時未付款，座位 ${
           o.seatIds?.join(', ') || '名額'
         } 已釋出。`,
       });

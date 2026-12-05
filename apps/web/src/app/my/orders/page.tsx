@@ -2,12 +2,25 @@
 
 import Link from 'next/link';
 import { useEffect, useState } from 'react';
-import { StatusBadge } from '@/components/StatusBadge';
 import { apiFetch } from '@/lib/api';
+import { formatEventDate } from '@/lib/ticket-summary';
+
+const ORDER_STATUS: Record<string, { text: string; cls: string }> = {
+  PENDING: { text: '待付款', cls: 'border-amber-400/40 bg-amber-500/15 text-amber-100' },
+  SUCCESS: { text: '已付款', cls: 'border-emerald-500/40 bg-emerald-500/15 text-emerald-200' },
+  FAILED: { text: '付款未成功', cls: 'border-rose-500/40 bg-rose-500/15 text-rose-200' },
+  CANCELLED: { text: '已取消', cls: 'border-zinc-500/40 bg-zinc-500/15 text-zinc-300' },
+  EXPIRED: { text: '逾時未付款', cls: 'border-zinc-500/40 bg-zinc-500/15 text-zinc-300' },
+  REFUNDED: { text: '已退款', cls: 'border-zinc-500/40 bg-zinc-500/15 text-zinc-300' },
+};
 
 interface OrderItem {
   id: string;
   eventId: string;
+  eventTitle?: string;
+  eventDate?: string;
+  zoneName?: string;
+  seatIds?: string[];
   quantity: number;
   totalAmountCents: number;
   status: string;
@@ -51,8 +64,11 @@ export default function MyOrdersPage() {
   }
 
   return (
-    <div className="space-y-6">
-      <h1 className="text-2xl font-bold text-white">我的訂單與 Demo 模擬付款</h1>
+    <div className="mx-auto max-w-3xl space-y-6">
+      <div>
+        <h1 className="text-2xl font-bold text-white">我的訂單</h1>
+        <p className="mt-1 text-xs text-zinc-400">示範環境的付款與退款皆為模擬，不會產生真實金流。</p>
+      </div>
 
       {!loggedIn ? (
         <div className="rounded-2xl border border-violet-500/30 bg-violet-500/10 p-5 text-sm text-violet-200">
@@ -83,83 +99,57 @@ export default function MyOrdersPage() {
               key={o.id}
               className="rounded-2xl border border-white/10 bg-[#12121c] p-5 space-y-3"
             >
-              <div className="flex flex-wrap items-center justify-between gap-2">
-                <span className="font-mono text-xs text-zinc-300">Order: {o.id}</span>
-                <StatusBadge status={o.status} />
-              </div>
-              <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-zinc-300">
-                <span>
-                  數量：{o.quantity} 張 · 模擬金額：NT$ {(o.totalAmountCents / 100).toLocaleString()}
-                </span>
-                <div className="flex gap-3">
-                  <Link href={`/events/${o.eventId}`} className="text-violet-400 hover:underline">
-                    前往活動頁 →
-                  </Link>
-                  {o.status === 'SUCCESS' && (
-                    <Link href="/my/tickets" className="text-emerald-400 hover:underline">
-                      檢視票券 / QR →
-                    </Link>
-                  )}
+              <div className="flex flex-wrap items-start justify-between gap-3">
+                <div className="space-y-1">
+                  <div className="text-base font-semibold text-white">{o.eventTitle ?? '活動訂單'}</div>
+                  <div className="text-xs text-zinc-400">{formatEventDate(o.eventDate)}</div>
+                  <div className="pt-1 text-sm text-zinc-200">
+                    {o.zoneName ?? '一般票區'}
+                    {o.seatIds && o.seatIds.length > 0 && (
+                      <span className="ml-2 font-mono text-white">{o.seatIds.join('、')}</span>
+                    )}
+                    <span className="ml-2 text-zinc-400">
+                      {o.quantity} 張 · NT$ {(o.totalAmountCents / 100).toLocaleString()}
+                    </span>
+                  </div>
                 </div>
+                <span
+                  className={`rounded-full border px-3 py-1 text-xs font-medium ${
+                    (ORDER_STATUS[o.status] ?? { cls: 'border-white/15 text-zinc-200' }).cls
+                  }`}
+                >
+                  {ORDER_STATUS[o.status]?.text ?? o.status}
+                </span>
               </div>
-              <div className="text-[11px] text-amber-300">{o.demoNotice}</div>
+              <div className="font-mono text-[10px] text-zinc-600">訂單編號 {o.id.slice(0, 8).toUpperCase()}</div>
 
               <div className="flex flex-wrap gap-2">
-                {o.status === 'PENDING' && (
-                  <>
-                    <button
-                      disabled={busyId === o.id}
-                      onClick={() =>
-                        act(
-                          o.id,
-                          `/api/orders/${o.id}/mock-payment`,
-                          { outcome: 'SUCCESS' },
-                          '模擬付款成功，票券已發行！'
-                        )
-                      }
-                      className="rounded-lg bg-emerald-600 px-3 py-1.5 text-xs font-medium text-white hover:bg-emerald-500 disabled:opacity-50"
-                    >
-                      模擬付款成功
-                    </button>
-                    <button
-                      disabled={busyId === o.id}
-                      onClick={() =>
-                        act(
-                          o.id,
-                          `/api/orders/${o.id}/mock-payment`,
-                          { outcome: 'FAILED' },
-                          '已模擬付款失敗（未發票）。'
-                        )
-                      }
-                      className="rounded-lg bg-red-600/80 px-3 py-1.5 text-xs font-medium text-white hover:bg-red-500 disabled:opacity-50"
-                    >
-                      模擬付款失敗
-                    </button>
-                    <button
-                      disabled={busyId === o.id}
-                      onClick={() =>
-                        act(o.id, `/api/orders/${o.id}/cancel`, {}, '訂單已取消。')
-                      }
-                      className="rounded-lg border border-white/15 px-3 py-1.5 text-xs text-zinc-300 hover:bg-white/10 disabled:opacity-50"
-                    >
-                      取消訂單
-                    </button>
-                  </>
+                {(o.status === 'PENDING' || o.status === 'FAILED') && (
+                  <Link
+                    href={`/events/${o.eventId}/buy`}
+                    className="rounded-lg bg-blue-600 px-4 py-1.5 text-xs font-medium text-white hover:bg-blue-500"
+                  >
+                    前往付款
+                  </Link>
+                )}
+                {o.status === 'SUCCESS' && (
+                  <Link
+                    href="/my/tickets"
+                    className="rounded-lg bg-violet-600 px-4 py-1.5 text-xs font-medium text-white hover:bg-violet-500"
+                  >
+                    查看票券
+                  </Link>
                 )}
                 {o.status === 'SUCCESS' && (
                   <button
                     disabled={busyId === o.id}
-                    onClick={() =>
-                      act(
-                        o.id,
-                        `/api/orders/${o.id}/mock-refund`,
-                        {},
-                        '已完成模擬退款，該訂單之票券已撤銷（REVOKED）。'
-                      )
-                    }
+                    onClick={() => {
+                      if (!window.confirm('確定要退款嗎？退款後這筆訂單的票券會立即失效，無法復原。')) return;
+                      act(o.id, `/api/orders/${o.id}/mock-refund`, {}, '已退款（模擬），這筆訂單的票券已失效。');
+                    }}
                     className="rounded-lg border border-amber-500/40 bg-amber-500/10 px-3 py-1.5 text-xs text-amber-200 hover:bg-amber-500/20 disabled:opacity-50"
                   >
-                    申請 Demo 模擬退款
+                    申請退款
                   </button>
                 )}
               </div>

@@ -4,6 +4,7 @@ import Link from 'next/link';
 import { useEffect, useState } from 'react';
 import { StatusBadge } from '@/components/StatusBadge';
 import { apiFetch } from '@/lib/api';
+import { formatEventDate, summarizeTicketTypes } from '@/lib/ticket-summary';
 
 interface EventItem {
   id: string;
@@ -109,7 +110,7 @@ export default function HomePage() {
 
         <div className="grid gap-5 md:grid-cols-3">
           {events.map((ev) => {
-            const tt = ev.ticketTypes[0];
+            const sum = summarizeTicketTypes(ev.ticketTypes);
             return (
               <div
                 key={ev.id}
@@ -125,14 +126,13 @@ export default function HomePage() {
                     {ev.description}
                   </p>
                   <div className="space-y-1.5 rounded-xl bg-black/25 p-3 text-xs text-zinc-300">
+                    <div>時間：{formatEventDate(ev.eventDate)}</div>
                     <div>地點：{ev.venue}</div>
                     <div>
-                      票價：<span className="font-semibold text-white">NT$ {tt?.price ?? '-'}</span>{' '}
-                      （Demo 模擬）
+                      票價：<span className="font-semibold text-white">{sum.priceText}</span>（示範價格）
                     </div>
                     <div>
-                      總配額：{tt?.totalQuantity ?? 0} 張（FastPass {tt?.fastPassQuota ?? 0} /
-                      Lottery {tt?.lotteryQuota ?? 0}）
+                      共 {sum.total} 張（先到先得 {sum.fastPass} / 抽籤 {sum.lottery}）
                     </div>
                   </div>
                 </div>

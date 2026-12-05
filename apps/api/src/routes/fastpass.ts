@@ -161,8 +161,13 @@ export function registerFastPassRoutes(
         deps.notifications?.push({
           userId: session.userId,
           type: 'FASTPASS_QUEUE',
-          title: '排隊資格已確認',
-          body: `目前排隊狀態：${res.record.status}（申請張數：${res.record.quantity} 張）`,
+          title: res.record.status === 'WAITLISTED' ? '已列入候補' : '已取得購票資格',
+          body:
+            res.record.status === 'WAITLISTED'
+              ? '目前名額已滿，有名額釋出時會依序自動遞補並通知您。'
+              : res.record.status === 'WAITING'
+                ? '您已進入排隊，輪到您時會自動進入選位。'
+                : '輪到您了！請回到購票頁選擇座位。',
         });
       }
 
@@ -526,7 +531,7 @@ export function registerFastPassRoutes(
         userId: session.userId,
         type: 'ORDER_EXPIRED',
         title: '付款期限屆滿，保留座位已釋出',
-        body: `訂單 ${pending.id.slice(0, 8)}... 逾時未付款（EXPIRED），座位 ${
+        body: `訂單逾時未付款，座位 ${
           pending.seatIds?.join(', ') || '名額'
         } 已釋出${promotedEntry ? '並自動遞補下一位候補者' : ''}。`,
       });

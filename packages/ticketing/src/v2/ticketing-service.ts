@@ -510,6 +510,14 @@ export class TicketingServiceV2 {
     return { ...t };
   }
 
+  /** Display-only fields of a ticket (event, zone, seat) for listing a transfer the user is part of. */
+  findTicketForDisplay(
+    ticketId: string
+  ): Pick<TicketRecordV2, 'eventId' | 'zoneName' | 'seatId'> | undefined {
+    const t = this.tickets.get(ticketId);
+    return t ? { eventId: t.eventId, zoneName: t.zoneName, seatId: t.seatId } : undefined;
+  }
+
   listTransfersForUser(userId: string): TransferRecordV2[] {
     return [...this.transfers.values()]
       .filter((tr) => tr.fromUserId === userId || tr.toUserId === userId)
