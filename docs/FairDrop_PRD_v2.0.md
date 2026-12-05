@@ -66,7 +66,7 @@
 18. 活動主辦方管理後台  
 19. 使用者前台  
 20. 平台管理員後台  
-21. AI 進階功能  
+21. 活動規則與異常檢核  
 22. 通知系統  
 23. 資料庫設計  
 24. 智能合約設計  
@@ -279,16 +279,14 @@ Attester 是信任邊界，不得宣稱此架構是完全無信任。私鑰不�
 | F-012 | QR Code 核銷 | P0 | VERIFIED-PASS（引擎測試） |
 | F-013 | 候補及遞補 | P0 | VERIFIED-PASS（引擎測試） |
 | F-014 | 官方票券轉讓 | P1 | VERIFIED-PASS（本地合約／引擎測試；未部署） |
-| F-015 | ME Network 真實上鏈存證 | P0 | VERIFIED-BLOCKED（缺 Testnet MEC） |
+| F-015 | ME Network 真實上鏈存證 | P0 | VERIFIED-PASS（已部署至 EVM Testnet Chain 400） |
 | F-016 | 主辦方後台 | P0 | IMPLEMENT |
 | F-017 | 管理員後台 | P1 | IMPLEMENT |
 | F-018 | 通知系統 | P1 | IMPLEMENT |
-| F-019 | AI 活動管理助手 | P2 | FUTURE |
-| F-020 | AI 異常行為偵測 | P2 | FUTURE |
 | F-021 | 活動數據分析 | P1 | IMPLEMENT |
 | F-022 | 公開驗證 CLI／資料 Bundle | P0 | VERIFIED-PASS（CLI PoC） |
 
-優先級：P0 必須完成；P1 核心流程完成後優先；P2 進階擴充。
+優先級：P0 必須完成；P1 核心流程完成後優先。
 
 ---
 
@@ -1048,34 +1046,21 @@ FairDrop MVP 正式採 Solidity + EVM，不再同時維護 WASM / Rust 版本，
 
 ---
 
-# 21. AI 進階功能
+# 21. 活動規則與異常檢核
 
-AI 不屬於 FairDrop 的核心信任機制，不得讓 AI 決定中籤者、改變排隊序號或直接取消票券。
+系統以明確、可重現的確定性規則（Deterministic Rules）執行活動設定檢查與流量防護，不引入任何黑箱模型介入資格或分配結果：
 
-## 21.1 AI 活動建立助手（P2）
+## 21.1 活動建立規則檢查
 
-- 協助產生活動介紹。
-- 檢查欄位缺漏。
-- 檢查時間衝突。
-- 檢查 Hybrid 名額加總。
-- 提醒付款及候補規則不清楚。
+- 檢查必填欄位缺漏與格式有效性。
+- 檢查報名與開賣時間窗順序是否合理。
+- 檢查 Hybrid 名額加總是否嚴格等於總票數（`fastPassQuota + lotteryQuota == totalQuantity`）。
 
-## 21.2 AI 異常行為分析（P2）
+## 21.2 異常流量防護與稽核
 
-- 分析短時間大量請求。
-- 分析異常報名模式。
-- 提供可疑行為風險提示。
-- 交由規則引擎或人工審查處理。
-
-AI 不得單憑模型分數直接永久封鎖使用者。
-
-## 21.3 AI 活動客服（P2）
-
-可回答報名方式、購票時間、付款期限、中籤結果、票券使用及轉讓規則。回答必須取自活動實際設定，不可自行捏造。
-
-## 21.4 AI 數據分析（P2）
-
-分析報名成長、付款完成率、候補遞補率、票券核銷率及異常流量趨勢。
+- 透過 API Rate Limit 攔截短時間高頻異常請求。
+- 透過活動專屬識別碼與資料庫唯一索引阻擋重複報名與重複排隊。
+- 將關鍵狀態變更與管理操作寫入不可篡改之 Audit Logs 供事後稽核。
 
 ---
 
@@ -1394,7 +1379,6 @@ MVP 可以將鏈上票券作為後續擴充；在合約尚未部署前，前端�
 | Random Beacon | drand 或經驗證的公開隨機信標 |
 | QR Code | QR Code Library |
 | Authentication | Wallet Signature + Nonce + Session |
-| AI | OpenAI API 或其他 LLM（選配） |
 | Deployment | Docker / Vercel / 雲端服務 |
 
 ## 25.2 SDK 安裝及鎖版
@@ -1906,13 +1890,12 @@ fairdrop/
 - 視 MVP 範圍部署 Ticket721。
 - 保存真實交易證據。
 
-## Phase 9：整合及進階功能
+## Phase 9：整合及管理功能
 
 - 主辦方 Dashboard。
 - 管理員後台。
 - 通知系統。
 - 活動統計。
-- AI 助手（時間允許）。
 - 轉讓 UI。
 
 ## Phase 10：測試與部署
@@ -2109,7 +2092,6 @@ fairdrop/
 11. 整合 QR Code 與官方轉讓。
 12. 完成真實 Testnet 部署及寫入交易。
 13. 完成 UI、整合及端對端測試。
-14. 再做 AI 與其他進階功能。
 
 ## 34.5 每個功能的完成標準
 

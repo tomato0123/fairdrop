@@ -11,6 +11,21 @@ const envSchema = z.object({
   ME_HUB_REST: z.string().default('https://beta-hub-1317.explorer-testnet.me'),
   ME_EVM_RPC_URL: z.string().default('http://118.175.0.249:8545'),
   ME_EVM_CHAIN_ID: z.coerce.number().int().positive().default(400),
+  ME_PROOF_REGISTRY_ADDRESS: z
+    .string()
+    .default('0x1cAEFe5258c8beECC2a04f264d24Ad27ae9366AB'),
+  ME_PROOF_REGISTRY_DEPLOY_TX: z
+    .string()
+    .default('0x86f4f3ce2ed7519717a04a58097d36451bff6e415562d3c3339836f50c113801'),
+  ME_TICKET721_ADDRESS: z
+    .string()
+    .default('0xbac5DEf002111A805aEF0256fdb345982a6130E2'),
+  ME_TICKET721_DEPLOY_TX: z
+    .string()
+    .default('0xe2cd672f20b721f540071e32e572e3596b77c0fc1e609b2f957740b28ae97fae'),
+  ME_SAMPLE_REGISTER_EVENT_TX: z
+    .string()
+    .default('0xbc67f02592161763a4eb889ff20e30e4d03631cdae1d39c62f5b1ccded14cdf2'),
   ME_ID_MODE: z.enum(['sdk', 'demo']).default('sdk'),
   SESSION_SECRET: z.string().min(16).default('dev-session-secret-change-me-32chars'),
   QUEUE_HMAC_SECRET: z.string().min(16).default('dev-queue-secret-change-me-32chars'),

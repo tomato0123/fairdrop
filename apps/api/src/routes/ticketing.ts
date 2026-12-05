@@ -1,15 +1,19 @@
 import { deriveParticipantKey } from '@fairdrop/me-sdk-adapter';
+import type { FastPassServiceV2 } from '@fairdrop/allocation';
 import { TicketingError, type TicketingServiceV2 } from '@fairdrop/ticketing';
 import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
 import type { ApiConfig } from '../config.js';
 import type { AuthStore } from '../lib/auth-store.js';
+import type { EventService } from '../services/events.js';
 import type { NotificationService } from '../services/notifications.js';
+import { VenueSeatError, type VenueSeatService } from '../services/venue-seats.js';
 import { SESSION_COOKIE_NAME, hashSessionToken } from './auth.js';
 
 const createOrderSchema = z.object({
   eventId: z.string().min(1),
   ticketTypeId: z.string().min(1),
+  seatIds: z.array(z.string().min(1)).optional(),
   quantity: z.number().int().positive().default(1),
   unitPriceCents: z.number().int().min(0),
 });
@@ -39,6 +43,9 @@ export function registerTicketingRoutes(
   app: FastifyInstance,
   deps: {
     ticketingService: TicketingServiceV2;
+    fastPassService?: FastPassServiceV2;
+    venueSeatService?: VenueSeatService;
+    eventService?: EventService;
     authStore: AuthStore;
     notifications?: NotificationService;
     config: ApiConfig;
@@ -97,19 +104,98 @@ export function registerTicketingRoutes(
       return reply.code(400).send({ error: 'INVALID_REQUEST' });
     }
 
+    const nowMs = getNow().getTime();
+    const seatIds = parsed.data.seatIds?.length ? parsed.data.seatIds : undefined;
+    const effectiveQty = seatIds ? seatIds.length : parsed.data.quantity;
+    let zoneName: string | undefined;
+    let ttlMs = 900_000;
+    let effectiveTicketTypeId = parsed.data.ticketTypeId;
+    let effectiveUnitPriceCents = parsed.data.unitPriceCents;
+
+    if (deps.eventService) {
+      try {
+        const ev = deps.eventService.getEvent(parsed.data.eventId);
+        ttlMs = ev.paymentTtlSec * 1000;
+        const matchedTt = ev.ticketTypes.find((t) => t.id === parsed.data.ticketTypeId);
+        if (matchedTt) {
+          zoneName = matchedTt.name;
+          effectiveUnitPriceCents = Number(matchedTt.price) * 100;
+        }
+      } catch {
+        // Allow synthetic eventIds used by standalone unit tests
+      }
+    }
+
     const idempotencyKey =
       (request.headers['idempotency-key'] as string | undefined) ||
-      `${session.userId}:${parsed.data.eventId}:${Date.now()}`;
+      `${session.userId}:${parsed.data.eventId}:${nowMs}`;
+
+    // If seatIds specified, atomically lock those seats first before confirming order!
+    if (seatIds && deps.venueSeatService && deps.eventService) {
+      try {
+        const ev = deps.eventService.getEvent(parsed.data.eventId);
+        const tempOrderRef = `pending-${crypto.randomUUID()}`;
+        const lockedSeats = await deps.venueSeatService.reserveSeats({
+          ev,
+          userId: session.userId,
+          orderId: tempOrderRef,
+          seatIds,
+          expiresAtMs: nowMs + ttlMs,
+        });
+        zoneName = lockedSeats[0]?.zoneName;
+        effectiveTicketTypeId = lockedSeats[0]?.ticketTypeId ?? effectiveTicketTypeId;
+        effectiveUnitPriceCents = Number(lockedSeats[0]?.price ?? 0) * 100 || effectiveUnitPriceCents;
+
+        const order = await deps.ticketingService.createOrder({
+          userId: session.userId,
+          eventId: parsed.data.eventId,
+          ticketTypeId: effectiveTicketTypeId,
+          zoneName,
+          seatIds: lockedSeats.map((s) => s.seatId),
+          participantKey: participantKeyFor(session.userId, parsed.data.eventId),
+          quantity: effectiveQty,
+          unitPriceCents: effectiveUnitPriceCents,
+          idempotencyKey,
+          ttlMs,
+          nowMs,
+        });
+
+        // Rebind tempOrderRef -> actual order.id without touching release logs
+        await deps.venueSeatService.rebindOrderId(
+          parsed.data.eventId,
+          tempOrderRef,
+          order.id,
+          order.expiresAtMs
+        );
+
+        deps.notifications?.push({
+          userId: session.userId,
+          type: 'ORDER_CREATED',
+          title: '座位已鎖定保留（待模擬付款）',
+          body: `已保留 ${zoneName ?? ''} 座位 [${lockedSeats.map((s) => s.seatId).join(', ')}]，請於期限內完成 Demo 模擬付款。`,
+        });
+
+        return reply.code(201).send(order);
+      } catch (err) {
+        if (err instanceof VenueSeatError) {
+          return reply.code(err.statusCode).send({ error: err.code, message: err.message });
+        }
+        throw err;
+      }
+    }
 
     const order = await deps.ticketingService.createOrder({
       userId: session.userId,
       eventId: parsed.data.eventId,
-      ticketTypeId: parsed.data.ticketTypeId,
+      ticketTypeId: effectiveTicketTypeId,
+      zoneName,
+      seatIds,
       participantKey: participantKeyFor(session.userId, parsed.data.eventId),
-      quantity: parsed.data.quantity,
-      unitPriceCents: parsed.data.unitPriceCents,
+      quantity: effectiveQty,
+      unitPriceCents: effectiveUnitPriceCents,
       idempotencyKey,
-      nowMs: getNow().getTime(),
+      ttlMs,
+      nowMs,
     });
 
     deps.notifications?.push({
@@ -122,12 +208,48 @@ export function registerTicketingRoutes(
     return reply.code(201).send(order);
   });
 
+  // PRD v2.1 §6.1, §7.5, §13.1, §14.2: Voluntary order cancellation -> immediate seat release & waitlist promotion
   app.post('/api/orders/:id/cancel', async (request, reply) => {
     const session = await requireSession(request, reply);
     if (!session) return;
     const { id } = request.params as { id: string };
+    const nowMs = getNow().getTime();
     try {
-      return await deps.ticketingService.cancelOrder(id, session.userId);
+      const cancelled = await deps.ticketingService.cancelOrder(id, session.userId);
+      const pKey = participantKeyFor(session.userId, cancelled.eventId);
+
+      const slotRelease = await deps.fastPassService?.cancelOrReleaseParticipantSlot({
+        eventId: cancelled.eventId,
+        participantKey: pKey,
+        newStatus: 'CANCELLED',
+        reason: 'USER_CANCELLED_ORDER',
+        nowMs,
+      });
+
+      const releaseLog = await deps.venueSeatService?.releaseOrderSeats({
+        eventId: cancelled.eventId,
+        orderId: cancelled.id,
+        reason: 'USER_CANCELLED_ORDER',
+        poolType: 'FASTPASS',
+        releasedParticipantKey: pKey,
+        promotedParticipantKey: slotRelease?.promotedEntry?.participantKey,
+        nowIso: new Date(nowMs).toISOString(),
+      });
+
+      deps.notifications?.push({
+        userId: session.userId,
+        type: 'ORDER_CANCELLED',
+        title: '已主動取消購票訂單並釋出座位',
+        body: `訂單 ${cancelled.id.slice(0, 8)}... 已取消，座位 ${
+          cancelled.seatIds?.join(', ') || '名額'
+        } 已立即釋出${slotRelease?.promotedEntry ? '並自動遞補下一位候補者' : ''}。`,
+      });
+
+      return {
+        ...cancelled,
+        promotedWaitlist: Boolean(slotRelease?.promotedEntry),
+        releaseLog,
+      };
     } catch (err) {
       if (err instanceof TicketingError) {
         return reply.code(err.statusCode).send({ error: err.code, message: err.message });
@@ -152,6 +274,10 @@ export function registerTicketingRoutes(
         settlementAuthSecret: deps.config.SESSION_SECRET,
         nowMs: getNow().getTime(),
       });
+
+      if (parsed.data.outcome === 'SUCCESS') {
+        await deps.venueSeatService?.confirmOrderSeatsSold(res.order.eventId, res.order.id);
+      }
 
       deps.notifications?.push({
         userId: session.userId,
@@ -179,6 +305,14 @@ export function registerTicketingRoutes(
     try {
       deps.ticketingService.getOrderById(id, session.userId);
       const refunded = await deps.ticketingService.mockRefundOrder(id, deps.config.SESSION_SECRET);
+      await deps.venueSeatService?.releaseOrderSeats({
+        eventId: refunded.eventId,
+        orderId: refunded.id,
+        reason: 'USER_CANCELLED_ORDER',
+        poolType: 'FASTPASS',
+        releasedParticipantKey: refunded.participantKey,
+        nowIso: getNow().toISOString(),
+      });
       deps.notifications?.push({
         userId: session.userId,
         type: 'ORDER_REFUNDED',

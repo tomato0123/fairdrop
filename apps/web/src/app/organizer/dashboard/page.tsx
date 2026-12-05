@@ -26,6 +26,9 @@ interface NetworkStatus {
   meIdMode?: 'sdk' | 'demo';
   hubChainId?: string;
   evmChainId?: number;
+  realDeploymentCompleted?: boolean;
+  registryContractAddress?: string;
+  ticket721ContractAddress?: string;
 }
 
 export default function OrganizerDashboardPage() {
@@ -98,9 +101,20 @@ export default function OrganizerDashboardPage() {
         </div>
         <div className="rounded-2xl border border-white/10 bg-[#12121c] p-5">
           <div className="text-xs text-zinc-400">ME Network 測試網狀態（Gate C）</div>
-          <div className="mt-1 text-sm font-semibold text-amber-300">
-            待測試代幣（合約尚未上鏈）
+          <div
+            className={`mt-1 text-sm font-semibold ${
+              net?.realDeploymentCompleted ? 'text-emerald-300' : 'text-amber-300'
+            }`}
+          >
+            {net?.realDeploymentCompleted
+              ? '已完成鏈上部署 (VERIFIED-PASS)'
+              : '待測試代幣（合約尚未上鏈）'}
           </div>
+          {net?.registryContractAddress && (
+            <div className="mt-1 truncate font-mono text-[11px] text-zinc-300">
+              Registry: {net.registryContractAddress}
+            </div>
+          )}
           <div className="mt-1 text-[11px] text-zinc-400">
             ME ID 模式：{net?.meIdMode ?? '讀取中'} · Hub {net?.hubChainId ?? 'mechain_400-1'} · EVM Chain {net?.evmChainId ?? 400}
           </div>

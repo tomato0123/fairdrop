@@ -92,8 +92,8 @@ export function Navbar() {
           </Link>
         </nav>
       </div>
-      <div className="border-t border-amber-500/20 bg-amber-500/10 px-4 py-1 text-center text-[11px] text-amber-200">
-        Demo 模擬付款，不會產生真實金錢交易。｜ ME Network Gate C：待取得 Testnet MEC 後執行真實部署
+      <div className="border-t border-emerald-500/20 bg-emerald-500/10 px-4 py-1 text-center text-[11px] text-emerald-200">
+        Demo 模擬付款，不會產生真實金錢交易。｜ ME EVM Testnet (Chain 400) 合約已部署：Registry 0x1cAEFe...66AB · Ticket721 0xbac5DE...30E2
       </div>
     </header>
   );

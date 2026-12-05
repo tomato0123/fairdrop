@@ -32,6 +32,7 @@ export interface QueueRecordV2 {
   status: QueueStatus;
   issuedAtMs: number;
   expiresAtMs: number;
+  lastHeartbeatAtMs?: number;
   idempotencyKey?: string;
 }
 
@@ -46,7 +47,13 @@ export interface AllocationTx {
   getNextSequence(eventId: string): Promise<number>;
   getActiveFastPassQuantity(eventId: string): Promise<number>;
   saveQueueRecord(rec: QueueRecordV2): Promise<void>;
-  updateQueueStatus(id: string, status: QueueStatus, expiresAtMs?: number): Promise<void>;
+  updateQueueStatus(
+    id: string,
+    status: QueueStatus,
+    expiresAtMs?: number,
+    lastHeartbeatAtMs?: number
+  ): Promise<void>;
+  findWaitingInOrder?(eventId: string): Promise<QueueRecordV2[]>;
   findWaitlistedInOrder(eventId: string): Promise<QueueRecordV2[]>;
   findExpiredReserved(eventId: string, nowMs: number): Promise<QueueRecordV2[]>;
   reallocateTimedOutToLottery(eventId: string, qty: number): Promise<void>;

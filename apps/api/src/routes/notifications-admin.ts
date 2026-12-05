@@ -60,13 +60,18 @@ export function registerNotificationAndAdminRoutes(
   app.get('/api/admin/overview', async () => {
     const events = deps.eventService.listEvents({ limit: 50 }).items;
     const auditLogs = (await deps.authStore.listAuditLogs?.(30)) ?? [];
+    const gateCDeployed = Boolean(
+      deps.config.ME_PROOF_REGISTRY_ADDRESS && deps.config.ME_TICKET721_ADDRESS
+    );
     return {
       meIdMode: deps.config.ME_ID_MODE,
       attesterKeyId: deps.config.ATTESTER_KEY_ID,
       attesterConfigured: Boolean(deps.config.ATTESTER_PRIVATE_KEY),
       hubChainId: deps.config.ME_HUB_CHAIN_ID,
       evmChainId: deps.config.ME_EVM_CHAIN_ID,
-      gateCDeployed: false,
+      gateCDeployed,
+      registryContractAddress: deps.config.ME_PROOF_REGISTRY_ADDRESS,
+      ticket721ContractAddress: deps.config.ME_TICKET721_ADDRESS,
       eventCount: events.length,
       auditLogs,
     };

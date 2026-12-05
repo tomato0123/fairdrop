@@ -24,7 +24,9 @@ import { registerTicketingRoutes } from './routes/ticketing.js';
 import { seedDemoEvents } from './seed-demo.js';
 import { BlockchainOutboxService, type ChainBroadcaster } from './services/chain.js';
 import { EventService } from './services/events.js';
+import { createExpirySweeper } from './services/expiry-sweeper.js';
 import { NotificationService } from './services/notifications.js';
+import { VenueSeatService } from './services/venue-seats.js';
 
 export interface ServerDeps {
   config?: ApiConfig;
@@ -34,6 +36,7 @@ export interface ServerDeps {
   allocationRepo?: InMemoryAllocationRepository;
   fastPassService?: FastPassServiceV2;
   ticketingService?: TicketingServiceV2;
+  venueSeatService?: VenueSeatService;
   outbox?: BlockchainOutboxService;
   lotteryRuns?: Map<string, LotteryRunMemory>;
   notifications?: NotificationService;
@@ -56,9 +59,18 @@ export async function buildServer(deps: ServerDeps = {}): Promise<FastifyInstanc
     deps.fastPassService ?? new FastPassServiceV2(allocationRepo, config.QUEUE_HMAC_SECRET);
   const ticketingService =
     deps.ticketingService ?? new TicketingServiceV2(config.QR_HMAC_SECRET, config.SESSION_SECRET);
+  const venueSeatService = deps.venueSeatService ?? new VenueSeatService();
   const outbox = deps.outbox ?? new BlockchainOutboxService(noopBroadcaster);
   const lotteryRuns = deps.lotteryRuns ?? new Map<string, LotteryRunMemory>();
   const notifications = deps.notifications ?? new NotificationService();
+  const expirySweeper = createExpirySweeper({
+    eventService,
+    allocationRepo,
+    fastPassService,
+    ticketingService,
+    venueSeatService,
+    notifications,
+  });
 
   const identityAdapter =
     deps.identityAdapter ??
@@ -123,6 +135,9 @@ export async function buildServer(deps: ServerDeps = {}): Promise<FastifyInstanc
     fastPassService,
     allocationRepo,
     eventService,
+    ticketingService,
+    venueSeatService,
+    expirySweeper,
     authStore,
     notifications,
     config,
@@ -138,6 +153,9 @@ export async function buildServer(deps: ServerDeps = {}): Promise<FastifyInstanc
   });
   registerTicketingRoutes(app, {
     ticketingService,
+    fastPassService,
+    venueSeatService,
+    eventService,
     authStore,
     notifications,
     config,
@@ -154,6 +172,13 @@ export async function buildServer(deps: ServerDeps = {}): Promise<FastifyInstanc
 
   if (config.NODE_ENV !== 'test') {
     seedDemoEvents({ eventService, lotteryRuns });
+
+    // PRD v2.1 §13.5: backend-run timeout jobs (payment deadline, qualification expiry, heartbeat grace)
+    const sweepTimer = setInterval(() => {
+      expirySweeper.sweepAll((deps.now ?? (() => new Date()))().getTime()).catch(() => {});
+    }, 5_000);
+    sweepTimer.unref();
+    app.addHook('onClose', async () => clearInterval(sweepTimer));
   }
 
   return app;

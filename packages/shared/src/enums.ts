@@ -24,7 +24,18 @@ export type QueueStatus =
   | 'SOLD_OUT'
   | 'WAITLISTED'
   | 'EXPIRED'
-  | 'CANCELLED';
+  | 'CANCELLED'
+  | 'ABANDONED';
+
+export type SeatStatus = 'AVAILABLE' | 'RESERVED' | 'SOLD';
+
+export type QuotaReleaseReason =
+  | 'USER_LEFT_QUEUE'
+  | 'QUEUE_HEARTBEAT_ABANDONED'
+  | 'QUALIFICATION_EXPIRED'
+  | 'USER_CANCELLED_ORDER'
+  | 'PAYMENT_TIMEOUT'
+  | 'WAITLIST_TIMEOUT';
 
 export type OrderStatus =
   | 'CREATED'

@@ -43,6 +43,13 @@ export class InMemoryAllocationRepository implements AllocationRepository {
     return p ? { ...p } : undefined;
   }
 
+  getAllQueuesForEvent(eventId: string): QueueRecordV2[] {
+    return [...this.queues.values()]
+      .filter((q) => q.eventId === eventId)
+      .sort((a, b) => a.sequence - b.sequence)
+      .map((q) => ({ ...q }));
+  }
+
   async runInTransaction<T>(fn: (tx: AllocationTx) => Promise<T>): Promise<T> {
     return this.mutex.runExclusive(async () => {
       const tx: AllocationTx = {
@@ -57,10 +64,15 @@ export class InMemoryAllocationRepository implements AllocationRepository {
           return null;
         },
         findQueueByParticipant: async (eventId, participantKey) => {
+          let latest: QueueRecordV2 | null = null;
           for (const q of this.queues.values()) {
-            if (q.eventId === eventId && q.participantKey === participantKey) return { ...q };
+            if (q.eventId === eventId && q.participantKey === participantKey) {
+              if (!latest || q.sequence > latest.sequence) {
+                latest = { ...q };
+              }
+            }
           }
-          return null;
+          return latest;
         },
         getNextSequence: async (eventId) => {
           const cur = this.sequences.get(eventId) ?? 1;
@@ -82,13 +94,24 @@ export class InMemoryAllocationRepository implements AllocationRepository {
         saveQueueRecord: async (rec) => {
           this.queues.set(rec.id, { ...rec });
         },
-        updateQueueStatus: async (id, status: QueueStatus, expiresAtMs?: number) => {
+        updateQueueStatus: async (
+          id,
+          status: QueueStatus,
+          expiresAtMs?: number,
+          lastHeartbeatAtMs?: number
+        ) => {
           const cur = this.queues.get(id);
           if (cur) {
             cur.status = status;
             if (expiresAtMs !== undefined) cur.expiresAtMs = expiresAtMs;
+            if (lastHeartbeatAtMs !== undefined) cur.lastHeartbeatAtMs = lastHeartbeatAtMs;
           }
         },
+        findWaitingInOrder: async (eventId) =>
+          [...this.queues.values()]
+            .filter((q) => q.eventId === eventId && q.status === 'WAITING')
+            .sort((a, b) => a.sequence - b.sequence)
+            .map((q) => ({ ...q })),
         findWaitlistedInOrder: async (eventId) =>
           [...this.queues.values()]
             .filter((q) => q.eventId === eventId && q.status === 'WAITLISTED')

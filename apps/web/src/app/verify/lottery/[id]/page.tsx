@@ -29,9 +29,17 @@ interface LotteryBundle {
   transactionHash?: string;
 }
 
+interface ChainNetworkInfo {
+  realDeploymentCompleted?: boolean;
+  registryContractAddress?: string;
+  registryDeployTxHash?: string;
+  evmChainId?: number;
+}
+
 export default function VerifyLotteryPage() {
   const params = useParams<{ id: string }>();
   const [bundle, setBundle] = useState<LotteryBundle | null>(null);
+  const [netInfo, setNetInfo] = useState<ChainNetworkInfo | null>(null);
   const [queryKey, setQueryKey] = useState('');
   const [proofJson, setProofJson] = useState<string | null>(null);
   const [copied, setCopied] = useState<string>('');
@@ -41,6 +49,9 @@ export default function VerifyLotteryPage() {
     apiFetch<LotteryBundle>(`/api/events/${params.id}/lottery/verify-bundle`)
       .then(setBundle)
       .catch((e) => setError(e.message));
+    apiFetch<ChainNetworkInfo>('/api/blockchain/network-status')
+      .then(setNetInfo)
+      .catch(() => setNetInfo(null));
   }, [params.id]);
 
   function copyVal(label: string, val: string) {
@@ -152,7 +163,19 @@ export default function VerifyLotteryPage() {
           <div className="text-zinc-400">ME Network 鏈上存證狀態：</div>
           {bundle.contractAddress && bundle.transactionHash ? (
             <div className="mt-1 font-mono text-emerald-300">
-              合約：{bundle.contractAddress} · Tx：{bundle.transactionHash}
+              合約：{bundle.contractAddress} · 本場開獎存證 Tx：{bundle.transactionHash}
+            </div>
+          ) : netInfo?.realDeploymentCompleted && netInfo.registryContractAddress ? (
+            <div className="mt-1 space-y-1">
+              <div className="font-mono text-emerald-300">
+                ProofRegistry 合約已部署（Chain {netInfo.evmChainId ?? 400}）：
+                {netInfo.registryContractAddress}
+              </div>
+              {netInfo.registryDeployTxHash && (
+                <div className="break-all font-mono text-[11px] text-zinc-400">
+                  部署交易 Tx：{netInfo.registryDeployTxHash}（此場次為本地 Demo 種子資料，未單獨發送開獎寫入交易）
+                </div>
+              )}
             </div>
           ) : (
             <div className="mt-1 text-amber-300">

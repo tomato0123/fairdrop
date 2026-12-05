@@ -6,6 +6,8 @@ export interface OrderRecordV2 {
   userId: string;
   eventId: string;
   ticketTypeId: string;
+  zoneName?: string;
+  seatIds?: string[];
   participantKey: string;
   quantity: number;
   totalAmountCents: number;
@@ -28,6 +30,8 @@ export interface TicketRecordV2 {
   id: string;
   eventId: string;
   ticketTypeId: string;
+  zoneName?: string;
+  seatId?: string;
   orderId: string;
   ownerUserId: string;
   ownerParticipantKey: string;
@@ -122,6 +126,8 @@ export class TicketingServiceV2 {
     userId: string;
     eventId: string;
     ticketTypeId: string;
+    zoneName?: string;
+    seatIds?: string[];
     participantKey: string;
     quantity: number;
     unitPriceCents: number;
@@ -141,6 +147,8 @@ export class TicketingServiceV2 {
         userId: params.userId,
         eventId: params.eventId,
         ticketTypeId: params.ticketTypeId,
+        zoneName: params.zoneName,
+        seatIds: params.seatIds ? [...params.seatIds] : undefined,
         participantKey: params.participantKey,
         quantity: params.quantity,
         totalAmountCents: params.unitPriceCents * params.quantity,
@@ -210,6 +218,8 @@ export class TicketingServiceV2 {
           id: crypto.randomUUID(),
           eventId: order.eventId,
           ticketTypeId: order.ticketTypeId,
+          zoneName: order.zoneName,
+          seatId: order.seatIds?.[i],
           orderId: order.id,
           ownerUserId: order.userId,
           ownerParticipantKey: order.participantKey,
@@ -438,10 +448,50 @@ export class TicketingServiceV2 {
       const order = this.orders.get(orderId);
       if (!order) throw new TicketingError(404, 'ORDER_NOT_FOUND', 'Order not found');
       if (order.userId !== userId) throw new TicketingError(403, 'FORBIDDEN', 'Not order owner');
-      if (order.status !== 'PENDING') {
-        throw new TicketingError(409, 'INVALID_ORDER_STATE', `Cannot cancel order in status ${order.status}`);
+      if (order.status !== 'PENDING' && order.status !== 'FAILED') {
+        throw new TicketingError(
+          409,
+          'INVALID_ORDER_STATE',
+          `Cannot cancel order in status ${order.status}`
+        );
       }
       order.status = 'CANCELLED';
+      return { ...order };
+    });
+  }
+
+  async sweepExpiredPendingOrders(eventId: string, nowMs = Date.now()): Promise<OrderRecordV2[]> {
+    return this.mutex.runExclusive(async () => {
+      const expired: OrderRecordV2[] = [];
+      for (const ord of this.orders.values()) {
+        if (ord.eventId === eventId && ord.status === 'PENDING' && nowMs > ord.expiresAtMs) {
+          ord.status = 'EXPIRED';
+          expired.push({ ...ord });
+        }
+      }
+      return expired;
+    });
+  }
+
+  /** True if participant still legitimately holds the slot: a paid order, or a pending order within its deadline. */
+  hasLiveOrder(eventId: string, participantKey: string, nowMs = Date.now()): boolean {
+    for (const o of this.orders.values()) {
+      if (o.eventId !== eventId || o.participantKey !== participantKey) continue;
+      if (o.status === 'SUCCESS') return true;
+      if (o.status === 'PENDING' && nowMs <= o.expiresAtMs) return true;
+    }
+    return false;
+  }
+
+  async forceExpireOrderDeadlineForDemo(orderId: string, nowMs = Date.now()): Promise<OrderRecordV2> {
+    return this.mutex.runExclusive(async () => {
+      const order = this.orders.get(orderId);
+      if (!order) throw new TicketingError(404, 'ORDER_NOT_FOUND', 'Order not found');
+      if (order.status !== 'PENDING') {
+        throw new TicketingError(409, 'INVALID_ORDER_STATE', `Order is already ${order.status}`);
+      }
+      order.expiresAtMs = nowMs - 1000;
+      order.status = 'EXPIRED';
       return { ...order };
     });
   }

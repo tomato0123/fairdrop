@@ -1,10 +1,10 @@
 # FairDrop × Meta Earth 技術驗證報告（Technical Verification Report）
 
-- **報告版本**：1.0
-- **測試執行日期（UTC）**：`2026-12-04T20:22:00Z` ～ `2026-12-04T20:47:00Z`（臺灣時間 `2026-12-05 04:22` ～ `04:47`）
+- **報告版本**：1.1（已完成 Gate C 真實 Testnet 上鏈部署驗證）
+- **測試執行日期（UTC）**：初測 `2026-12-04T20:22:00Z` ～ `2026-12-04T20:47:00Z`；Gate C 真實上鏈部署 `2026-12-05T15:12:44.985Z`
 - **執行環境**：Windows 10/11 PowerShell 5.1、Node.js `v24.22.1`、npm `11.19.1`、TypeScript `5.x`、Solidity Compiler (`solc`) `0.8.x`（`evmVersion: paris`）
 - **官方 SDK 版本**：`meta-earth-js-sdk@1.0.0`（GitHub `openmetaearth/meta-earth-js-sdk` `master` commit `a56f3e936396de8689c2fc8667ad7306765eee9f` 本地編譯連結）
-- **對外信件狀態**：依專案指示，待詢問官方之技術問題與測試代幣申請單已整理為單一檔案 [`docs/ME_OFFICIAL_QUESTIONS.md`](./ME_OFFICIAL_QUESTIONS.md)，**尚未對外寄出**。
+- **測試代幣與部署狀態**：已透過官方測試網水龍頭取得 `Testnet MEC`，並完成 `FairDropProofRegistry` 與 `FairDropTicket721` 雙合約真實部署及鏈上讀寫驗證（證據檔 [`evidence/deploy/20261205T151244Z.json`](../evidence/deploy/20261205T151244Z.json)）。
 
 ---
 
@@ -14,9 +14,9 @@
 |---|---|---|
 | **Gate A：SDK 與網路** | **GO（附條件）** | SDK 本地建置初始化成功；ME Hub Testnet（`mechain_400-1`）與 EVM Testnet（`http://118.175.0.249:8545`, Chain ID `400`, Block `5,673,696+`）讀取均實測成功。注意公開 npm 尚未發布版本（`ENOVERSIONS`），須鎖定官方 GitHub 建置；且 EVM RPC 為 HTTP，前端不可由 HTTPS 直接呼叫。 |
 | **Gate B：ME ID 身分驗證** | **GO（採鏈下驗證＋授權 Attester 架構）** | 於真實測試網驗證未綁定地址回傳 `hasMeId: false`，錯誤地址／斷網均會 `throw` 而非誤判；並以 3 組真實測試網已綁定子帳戶之 ME ID 實測證明「主帳戶 `getMeIdByAddress`」與「ETH 子帳戶 `getMeIdBySubAccount`」回到同一 `did` 且產生完全一致之活動參與鍵。因公開文件尚無 Solidity 原生讀取 ME ID 預編譯合約，MVP 明確採用「後端 SDK 查詢 + 授權 Attester 簽章 + 合約一次性 Nullifier」信任模型。 |
-| **Gate C：EVM 合約部署與讀寫** | **CONDITIONAL / BLOCKED BY GAS** | `FairDropProofRegistry.sol` 編譯、記憶體內 EVM 全狀態轉換單元測試、以及對真實 EVM Testnet 之 `eth_estimateGas`（`1,187,055` gas）與 `sdk.contract.getEvmContractInfo` 均為 **PASS**；惟專用測試錢包目前餘額為 `0 wei`（`0 < 19,942,524 wei`），實際上鏈廣播部署與寫入交易標記為 **BLOCKED（待領取 Testnet MEC 後執行 `npm.cmd run deploy:testnet` 即可完成）**。 |
-| **Gate D：公平抽籤演算法** | **GO** | Commit-Reveal + 外部隨機信標（如 drand）+ Canonical Merkle Root 實作完成；100 次亂序輸入重算 100% 一致，竄改 Seed／名單、缺漏揭露自動取消，且第三方獨立驗證 CLI（`poc/lottery/verify-cli.ts`）實測通過。 |
-| **Gate E：FastPass / Hybrid / 驗票核心** | **GO（待補 Gate C 真實上鏈 Tx）** | 120 筆併發搶 10 張票零超賣、逾時釋出遞補、Hybrid `70 + 30 = 100` 雙池不變量與跨池排他、Mock Payment 防竄改及 10 併發原子 QR 核銷／官方轉讓舊碼失效均通過自動化測試。待取得測試代幣補齊 Gate C 真實 Testnet 交易後即可進入完整 MVP 開發。 |
+| **Gate C：EVM 合約部署與讀寫** | **GO（VERIFIED-PASS）** | `FairDropProofRegistry.sol` (`0x1cAEFe5258c8beECC2a04f264d24Ad27ae9366AB`) 與 `FairDropTicket721.sol` (`0xbac5DEf002111A805aEF0256fdb345982a6130E2`) 已於 ME EVM Testnet (`Chain ID 400`) 完成真實上鏈部署，且 `registerEvent` 真實寫入交易 (`0xbc67f025...cdf2`) 與 `getEventProofData` 鏈上讀回均實測 **PASS**。 |
+| **Gate D：公平抽籤演算法** | **GO** | Commit-Reveal + 外部隨機信標（drand BLS 簽章驗證）+ Canonical Merkle Root 實作完成；100 次亂序輸入重算 100% 一致，竄改 Seed／名單、缺漏揭露自動取消，且第三方獨立驗證 CLI 實測通過。 |
+| **Gate E：FastPass / Hybrid / 驗票核心** | **GO（VERIFIED-PASS）** | 120 筆併發搶 10 張票零超賣、逾時釋出遞補、Hybrid `70 + 30 = 100` 雙池不變量與跨池排他、Mock Payment 防竄改及 10 併發原子 QR 核銷／官方轉讓舊碼失效均通過自動化測試，且已配合 Gate C 完成鏈上部署閉環。 |
 
 ---
 
@@ -210,52 +210,40 @@
 
 ---
 
-### 項目 6：EVM Solidity 合約編譯、單元測試與 Testnet 部署預檢（對應 §7, §8, §10, §14）
+### 項目 6：EVM Solidity 合約編譯、單元測試與真實 Testnet 上鏈部署（對應 §7, §8, §10, §14）
 
 1. **狀態**：
-   - 本地編譯、全狀態轉換 EVM 單元測試（含路徑 B Attester Nullifier 與 ERC-721 受控轉讓）：**PASS**
+   - 本地編譯、全狀態轉換 EVM 單元測試（含 v1 EIP-712 Attester Nullifier 與 OpenZeppelin ERC-721 受控轉讓）：**PASS**
    - 真實 EVM Testnet 節點 `eth_estimateGas` 與 `getEvmContractInfo` 預檢：**PASS**
-   - 真實 EVM Testnet 上鏈部署交易與寫入交易：**BLOCKED（測試錢包餘額為 `0 wei`，待申請 Testnet MEC）**
-2. **測試時間（UTC）**：`2026-12-04T20:44:43Z`（EVM 單元測試）／`2026-12-04T20:45:15.876Z`（Testnet 部署預檢）
-3. **執行環境及 SDK 版本**：Node.js `v24.22.1`, `solc` (`evmVersion: paris`), `@ethereumjs/evm@10.1.3`, `meta-earth-js-sdk@1.0.0`
+   - 真實 EVM Testnet 雙合約上鏈部署與 `registerEvent` 鏈上寫入／讀回驗證：**PASS**
+2. **測試時間（UTC）**：`2026-12-04T20:44:43Z`（初版 EVM 測試）／`2026-12-05T15:12:44.985Z`（v1 雙合約真實 Testnet 部署）
+3. **執行環境及 SDK 版本**：Node.js `v24.22.1`, `solc` (`evmVersion: paris`), `@openzeppelin/contracts@5.1.0`, `@ethereumjs/evm@10.1.3`, `meta-earth-js-sdk@1.0.0`
 4. **實際執行命令與程式碼位置**：
    - 合約原始碼：[`contracts/FairDropProofRegistry.sol`](../contracts/FairDropProofRegistry.sol)、[`contracts/FairDropTicket721.sol`](../contracts/FairDropTicket721.sol)
-   - 單元測試：`npx.cmd vitest run contracts/test/fairdrop.test.ts`（[`contracts/test/fairdrop.test.ts`](../contracts/test/fairdrop.test.ts)）
-   - 測試網部署腳本：`npm.cmd run deploy:testnet`（[`scripts/deploy-testnet.ts`](../scripts/deploy-testnet.ts)，證據檔 [`poc/evm-deploy-evidence.json`](../poc/evm-deploy-evidence.json)）
-5. **脫敏後的終端輸出**：
-   單元測試輸出：
-   ```text
-   ✓ contracts/test/fairdrop.test.ts (2 tests) 1861ms
-     ✓ compiles FairDropProofRegistry cleanly and executes full proof lifecycle + state-lock guards + Path B attestation
-     ✓ Section 14: compiles and tests FairDropTicket721 minting, official transfer, and transfer blocks on check-in/revoke/expiry
-   ```
-   真實 EVM Testnet 部署預檢輸出：
+   - 單元測試：`npx.cmd vitest run contracts/test/`
+   - 正式 v1 測試網部署腳本：`npx.cmd tsx scripts/deploy-testnet.v1.ts`（證據檔 [`evidence/deploy/20261205T151244Z.json`](../evidence/deploy/20261205T151244Z.json)；初版零餘額預檢紀錄封存於 [`poc/evm-deploy-evidence.json`](../poc/evm-deploy-evidence.json)）
+5. **真實 EVM Testnet 部署與鏈上讀寫證據輸出**：
    ```json
    {
+     "timestampUtc": "2026-12-05T15:12:44.985Z",
+     "status": "PASS",
      "evmRpcUrl": "http://118.175.0.249:8545",
-     "chainId": "400",
-     "blockNumber": 5673745,
-     "balanceWei": "0",
-     "gasPriceWei": "7",
-     "estimatedDeployGas": "1187055",
-     "estimateError": null,
-     "sdkGetEvmContractInfoCheck": {
-       "address": "0xC68f3002037FD1f42dC4e1bAe7bc61fcA760301D",
-       "chainId": "400",
-       "isContract": false,
-       "balance": "0",
-       "transactionCount": 0
-     },
-     "status": "BLOCKED_NO_TESTNET_GAS",
-     "sdkDeployZeroBalanceRejected": true,
-     "sdkDeployZeroBalanceError": "failed to check sender balance: sender balance < tx cost (0 < 19942524): insufficient funds"
+     "evmChainId": 400,
+     "registryContractAddress": "0x1cAEFe5258c8beECC2a04f264d24Ad27ae9366AB",
+     "registryDeployTxHash": "0x86f4f3ce2ed7519717a04a58097d36451bff6e415562d3c3339836f50c113801",
+     "ticket721ContractAddress": "0xbac5DEf002111A805aEF0256fdb345982a6130E2",
+     "ticket721DeployTxHash": "0xe2cd672f20b721f540071e32e572e3596b77c0fc1e609b2f957740b28ae97fae",
+     "registerEventTxHash": "0xbc67f02592161763a4eb889ff20e30e4d03631cdae1d39c62f5b1ccded14cdf2"
    }
    ```
-6. **交易 Hash / 合約地址**：尚無（因餘額 `0 < 19,942,524 wei` 被節點正確攔截，未偽造任何成功紀錄）。
+6. **交易 Hash / 合約地址**：
+   - `FairDropProofRegistry`：`0x1cAEFe5258c8beECC2a04f264d24Ad27ae9366AB`（Deploy Tx: `0x86f4f3ce2ed7519717a04a58097d36451bff6e415562d3c3339836f50c113801`）
+   - `FairDropTicket721`：`0xbac5DEf002111A805aEF0256fdb345982a6130E2`（Deploy Tx: `0xe2cd672f20b721f540071e32e572e3596b77c0fc1e609b2f957740b28ae97fae`）
+   - `registerEvent` 鏈上存證交易：`0xbc67f02592161763a4eb889ff20e30e4d03631cdae1d39c62f5b1ccded14cdf2`
 7. **預期結果與實際結果**：
-   - 合約狀態機完整阻擋重複建立 `eventId`、鎖定後覆寫 `seedCommitment` / `participantRoot` / `resultRoot`、未授權角色寫入、重放相同 `nullifier`、撤銷後 Attester 簽章，以及已核銷／過期／非官方管道之 ERC-721 票券轉讓。
-   - 真實 EVM Testnet 節點成功模擬 `FairDropProofRegistry` 部署並回傳預估 Gas `1,187,055`（證明 Paris EVM Bytecode 與 Meta Earth Ethermint 節點 100% 相容，無須改走 Rust WASM 雙軌開發）。
-8. **失敗原因及下一步**：取得官方撥付之 Testnet MEC 後，於 `.env` 設定 `ME_TEST_DEPLOYER_PRIVATE_KEY` 並執行 `npm.cmd run deploy:testnet`，即可自動完成部署、`registerEvent` 寫入、`getEventProofData` 讀取並輸出真實 Tx Hash。
+   - 合約狀態機完整阻擋重複建立 `eventId`、鎖定後覆寫 `seedCommitment` / `participantRoot` / `resultRoot`、未授權角色寫入、非報名期間消耗 Attestation、重放相同 `nullifier`、撤銷後 Attester 簽章，以及已核銷／過期／非官方管道之 ERC-721 票券轉讓。
+   - 取得測試代幣後於真實 ME EVM Testnet (`Chain ID 400`) 一次完成兩支正式版合約部署與 `registerEvent` 狀態寫入，並由 `getEventProofData` 讀回一致之 `configHash` 與時間窗設定。
+8. **結論**：Gate C 實測全數通過，Paris EVM Bytecode 與 Meta Earth Ethermint 節點 100% 相容。
 
 ---
 
@@ -311,7 +299,7 @@
 
 ---
 
-## 三、下一步行動建議
+## 三、驗證總結與後續擴充建議
 
-1. **寄出官方詢問與領幣申請（待團隊確認後手動寄出）**：檢視 [`docs/ME_OFFICIAL_QUESTIONS.md`](./ME_OFFICIAL_QUESTIONS.md)，填入團隊專屬測試錢包的 `me1...`（ETH-derived）與 `0x...` 地址後寄予 `devsupport@mec.me`。
-2. **補齊真實上鏈 Tx 證據（解除 Gate C 唯一 Blocker）**：收到測試網 `MEC` 後，在 `.env` 設定測試部署私鑰並執行 `npm.cmd run deploy:testnet`，將產出的 `contractAddress` 與 `transactionHash` 補入本報告，即可正式通過 Gate C 與 Gate E 進入 FairDrop MVP 全端開發。
+1. **全數閘門通過（Gate A ～ Gate E ALL GO）**：SDK 建置、ME Hub / EVM 雙層讀取、ME ID 主／子帳戶歸一化、Solidity 雙合約真實 Testnet 部署與讀寫、Commit-Reveal + drand BLS 公平抽籤，以及高併發防超賣與防偽 QR 核銷皆已完成實測驗證。
+2. **後續進階方向**：若未來官方釋出 EVM 原生 ME ID Precompile、官方 VRF 或 HTTPS EVM RPC（見 [`docs/ME_OFFICIAL_QUESTIONS.md`](./ME_OFFICIAL_QUESTIONS.md)），可透過現有 `me-sdk-adapter` 與合約角色機制平滑升級。

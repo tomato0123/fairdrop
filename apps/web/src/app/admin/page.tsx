@@ -21,6 +21,8 @@ interface AdminOverview {
   hubChainId: string;
   evmChainId: number;
   gateCDeployed: boolean;
+  registryContractAddress?: string;
+  ticket721ContractAddress?: string;
   eventCount: number;
   auditLogs: AuditLogEntry[];
 }
@@ -102,9 +104,18 @@ export default function AdminPage() {
 
           <div className="rounded-2xl border border-white/10 bg-[#12121c] p-4">
             <div className="text-xs text-zinc-400">Gate C 智能合約上鏈</div>
-            <div className="mt-1 text-lg font-bold text-amber-300">
-              {overview.gateCDeployed ? '已部署' : 'BLOCKED（待測試代幣）'}
+            <div
+              className={`mt-1 text-lg font-bold ${
+                overview.gateCDeployed ? 'text-emerald-300' : 'text-amber-300'
+              }`}
+            >
+              {overview.gateCDeployed ? '已部署 (PASS)' : 'BLOCKED（待測試代幣）'}
             </div>
+            {overview.registryContractAddress && (
+              <div className="mt-1 truncate font-mono text-[11px] text-zinc-400">
+                Registry: {overview.registryContractAddress}
+              </div>
+            )}
             <div className="mt-1 text-[11px] text-zinc-500">
               Hub {overview.hubChainId} · EVM {overview.evmChainId}
             </div>

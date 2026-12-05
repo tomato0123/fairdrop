@@ -172,10 +172,11 @@ describe('End-to-End API Flows: FastPass, LuckyDraw, Mock Payment, QR Check-in, 
     expect(proofRes.statusCode).toBe(200);
     expect(proofRes.json().root).toBe(execRes.json().participantMerkleRoot);
 
-    // 6. Blockchain network status explicitly discloses Gate C status
+    // 6. Blockchain network status explicitly discloses Gate C live deployment
     const netRes = await app.inject({ method: 'GET', url: '/api/blockchain/network-status' });
     expect(netRes.statusCode).toBe(200);
-    expect(netRes.json().realDeploymentCompleted).toBe(false);
+    expect(netRes.json().realDeploymentCompleted).toBe(true);
+    expect(netRes.json().registryContractAddress).toBe('0x1cAEFe5258c8beECC2a04f264d24Ad27ae9366AB');
 
     // 7. Notifications, Orders & Tickets list, Admin Overview, and Demo Login guard
     const ordList = await app.inject({ method: 'GET', url: '/api/orders', headers: { cookie } });
@@ -192,7 +193,7 @@ describe('End-to-End API Flows: FastPass, LuckyDraw, Mock Payment, QR Check-in, 
 
     const adminRes = await app.inject({ method: 'GET', url: '/api/admin/overview' });
     expect(adminRes.statusCode).toBe(200);
-    expect(adminRes.json().gateCDeployed).toBe(false);
+    expect(adminRes.json().gateCDeployed).toBe(true);
 
     const demoDisabled = await app.inject({ method: 'POST', url: '/api/auth/demo-login', payload: {} });
     expect(demoDisabled.statusCode).toBe(403);

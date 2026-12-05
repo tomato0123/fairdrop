@@ -40,12 +40,28 @@ export function seedDemoEvents(deps: {
     timeoutPolicy: 'LOTTERY_POOL',
     ticketTypes: [
       {
-        name: 'VIP 搖滾區',
-        price: '3800',
-        totalQuantity: 100,
+        name: 'VIP 搖滾 A 區',
+        price: '4800',
+        totalQuantity: 20,
         maxPerUser: 2,
-        fastPassQuota: 70,
-        lotteryQuota: 30,
+        fastPassQuota: 14,
+        lotteryQuota: 6,
+      },
+      {
+        name: 'VIP 搖滾 B 區',
+        price: '3800',
+        totalQuantity: 30,
+        maxPerUser: 2,
+        fastPassQuota: 21,
+        lotteryQuota: 9,
+      },
+      {
+        name: '2F 全景看台 C 區',
+        price: '2400',
+        totalQuantity: 50,
+        maxPerUser: 2,
+        fastPassQuota: 35,
+        lotteryQuota: 15,
       },
     ],
   });
