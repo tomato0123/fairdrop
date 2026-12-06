@@ -14,7 +14,8 @@
     "poc:smoke": "tsx poc/me-sdk-smoke-test/index.ts",
     "poc:identity": "tsx poc/identity-query/index.ts",
     "poc:lottery-verify": "tsx poc/lottery/verify-cli.ts",
-    "deploy:testnet": "tsx scripts/deploy-testnet.ts"
+    "deploy:testnet": "tsx scripts/deploy-testnet.ts",
+    "deploy:escrow": "tsx scripts/deploy-escrow.ts"
   },
   "dependencies": {
     "dotenv": "^18.0.10",

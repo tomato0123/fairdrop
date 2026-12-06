@@ -79,3 +79,7 @@ export function compileFairDropRegistry(): CompiledContract {
 export function compileFairDropTicket721(): CompiledContract {
   return compileSolidityContract('FairDropTicket721.sol', 'FairDropTicket721');
 }
+
+export function compileFairDropEscrow(): CompiledContract {
+  return compileSolidityContract('FairDropEscrow.sol', 'FairDropEscrow');
+}
