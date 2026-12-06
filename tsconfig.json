@@ -11,6 +11,8 @@
     "packages/*/src/**/*",
     "packages/*/test/**/*",
     "apps/api/src/**/*",
-    "apps/api/test/**/*"
+    "apps/api/test/**/*",
+    "e2e/**/*",
+    "playwright.config.ts"
   ]
 }

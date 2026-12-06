@@ -141,12 +141,13 @@ export async function buildServer(deps: ServerDeps = {}): Promise<FastifyInstanc
   // Generous per-IP limit: a normal ticketing page polls several endpoints, and CORS preflights
   // (OPTIONS) must not consume the budget.
   await app.register(rateLimit, {
-    max: 600,
+    max: config.RATE_LIMIT_MAX,
     timeWindow: '1 minute',
     allowList: (req) => req.method === 'OPTIONS',
   });
 
-  app.get('/api/health', async () => ({
+  // Health checks (load balancers, test runners) must not be rate-limited.
+  app.get('/api/health', { config: { rateLimit: false } }, async () => ({
     ok: true,
     network: config.ME_NETWORK,
     hubChainId: config.ME_HUB_CHAIN_ID,

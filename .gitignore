@@ -29,3 +29,7 @@ packages/*/dist/
 .DS_Store
 Thumbs.db
 .claude/
+
+# Playwright output
+test-results/
+playwright-report/
