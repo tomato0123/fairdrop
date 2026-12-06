@@ -6,6 +6,7 @@ import { useEffect, useState } from 'react';
 import { Ball, ErrorNotice, Notice, Stamp } from '@/components/ui';
 import { apiFetch, notifyAuthChanged } from '@/lib/api';
 import { hasDeposit, mec } from '@/lib/deposits';
+import { formatEventDate } from '@/lib/ticket-summary';
 
 interface VenueZone {
   ticketTypeId: string;
@@ -107,6 +108,8 @@ export function PurchaseWizard(props: {
   demoTools?: boolean;
   depositSettings?: DepositSettings | null;
   wallet?: MyDepositsResponse | null;
+  /** Set when the user won (or was promoted in) the lottery: qualifies without a queue slot. */
+  lotteryWin?: { deadlineIso?: string } | null;
   onStateChanged: () => Promise<void>;
 }) {
   const {
@@ -120,6 +123,7 @@ export function PurchaseWizard(props: {
     demoTools = false,
     depositSettings = null,
     wallet = null,
+    lotteryWin = null,
     onStateChanged,
   } = props;
 
@@ -165,7 +169,9 @@ export function PurchaseWizard(props: {
   const hasPendingOrder =
     Boolean(activeOrder) && (activeOrder?.status === 'PENDING' || activeOrder?.status === 'FAILED');
   const hasTicket = issuedTickets.length > 0;
-  const qualified = queueView?.status === 'PURCHASE_AVAILABLE' || queueView?.status === 'RESERVED';
+  const queueQualified = queueView?.status === 'PURCHASE_AVAILABLE' || queueView?.status === 'RESERVED';
+  // A lottery winner buys with the lottery qualification (the API checks it on POST /api/orders).
+  const qualified = queueQualified || Boolean(lotteryWin);
   const hasActiveQueue =
     Boolean(queueView) && !['CANCELLED', 'EXPIRED', 'ABANDONED'].includes(queueView!.status);
 
@@ -386,6 +392,13 @@ export function PurchaseWizard(props: {
         })}
       </ol>
 
+      {lotteryWin && !queueQualified && step < 3 && (
+        <Notice tone="ok" title="你中籤了" testId="buy-lottery-win">
+          直接選座位並付款即可，不用排隊。
+          {lotteryWin.deadlineIso && <> 請在 {formatEventDate(lotteryWin.deadlineIso)} 前完成，逾時資格會讓給候補。</>}
+        </Notice>
+      )}
+
       {feedback?.type === 'ok' && <Notice tone="ok">{feedback.text}</Notice>}
       {feedback?.type === 'err' && (
         <ErrorNotice
@@ -518,9 +531,11 @@ export function PurchaseWizard(props: {
               );
             })}
           </div>
-          <button onClick={leaveQueue} disabled={Boolean(busy)} className="link-quiet" data-testid="buy-leave">
-            放棄這次購票
-          </button>
+          {queueQualified && (
+            <button onClick={leaveQueue} disabled={Boolean(busy)} className="link-quiet" data-testid="buy-leave">
+              放棄這次購票
+            </button>
+          )}
         </section>
       )}
 

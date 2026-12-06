@@ -25,6 +25,12 @@ interface EventDetail extends Partial<DepositSettings> {
   paymentTtlSec?: number;
 }
 
+/** The caller's own view of the lottery (GET /api/events/:id/lottery). */
+interface MyLotteryView {
+  myQualification?: 'WINNER' | 'PROMOTED' | 'WAITLISTED' | 'NOT_SELECTED' | 'EXPIRED' | 'PENDING_DRAW' | 'CANCELLED' | string;
+  myQualificationDeadline?: string;
+}
+
 interface TicketItem extends IssuedTicketSummary {
   eventId: string;
   ticketStatus: string;
@@ -42,6 +48,7 @@ export default function BuyTicketsPage() {
   const [summary, setSummary] = useState<EventDepositSummary | null>(null);
   const [wallet, setWallet] = useState<MyDepositsResponse | null>(null);
   const [demoTools, setDemoTools] = useState(false);
+  const [lotteryWin, setLotteryWin] = useState<{ deadlineIso?: string } | null>(null);
   const [err, setErr] = useState<unknown>(null);
 
   async function refresh() {
@@ -56,13 +63,23 @@ export default function BuyTicketsPage() {
         return;
       }
       setLoggedIn(true);
-      const [qs, ordersRes, ticketsRes, w] = await Promise.all([
-        apiFetch<{ publicView: QueuePublicView | null }>(`/api/events/${eventId}/queue/status`),
+      const [qs, ordersRes, ticketsRes, w, lot] = await Promise.all([
+        detail.allocationMode === 'LUCKYDRAW'
+          ? Promise.resolve({ publicView: null })
+          : apiFetch<{ publicView: QueuePublicView | null }>(`/api/events/${eventId}/queue/status`),
         apiFetch<{ items: PendingOrderItem[] }>('/api/orders'),
         apiFetch<{ items: TicketItem[] }>('/api/tickets'),
         fetchMyDeposits(),
+        detail.allocationMode === 'FASTPASS'
+          ? Promise.resolve(null)
+          : apiFetch<MyLotteryView>(`/api/events/${eventId}/lottery`).catch(() => null),
       ]);
       setQueueView(qs.publicView);
+      setLotteryWin(
+        lot && (lot.myQualification === 'WINNER' || lot.myQualification === 'PROMOTED')
+          ? { deadlineIso: lot.myQualificationDeadline }
+          : null
+      );
       setWallet(w);
       setActiveOrder(
         ordersRes.items.find((o) => o.eventId === eventId && (o.status === 'PENDING' || o.status === 'FAILED')) ??
@@ -107,9 +124,9 @@ export default function BuyTicketsPage() {
         }
       />
 
-      {ev.allocationMode === 'LUCKYDRAW' ? (
-        <div className="sheet flex flex-wrap items-center justify-between gap-4 p-6">
-          <p>這場活動用公開抽籤分配，請回活動頁報名抽籤。</p>
+      {ev.allocationMode === 'LUCKYDRAW' && loggedIn !== null && !lotteryWin && !activeOrder && tickets.length === 0 ? (
+        <div className="sheet flex flex-wrap items-center justify-between gap-4 p-6" data-testid="buy-lottery-only">
+          <p>這場活動用公開抽籤分配，只有中籤者可以購票。請回活動頁報名抽籤或查看結果。</p>
           <Link href={`/events/${ev.id}`} className="btn btn-primary">
             回活動頁報名
           </Link>
@@ -128,6 +145,7 @@ export default function BuyTicketsPage() {
           demoTools={demoTools}
           depositSettings={resolveDepositSettings(ev, summary)}
           wallet={wallet}
+          lotteryWin={lotteryWin}
           onStateChanged={refresh}
         />
       ) : (

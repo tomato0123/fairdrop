@@ -43,6 +43,8 @@ interface LotteryInfo {
   locked: boolean;
   myRegistered?: boolean;
   myParticipantKey?: string;
+  myQualification?: string;
+  myQualificationDeadline?: string;
 }
 
 export default function EventDetailPage() {
@@ -316,6 +318,18 @@ export default function EventDetailPage() {
                       </div>
                     )}
 
+                    {(lotteryInfo?.myQualification === 'WINNER' || lotteryInfo?.myQualification === 'PROMOTED') && (
+                      <div className="space-y-2" data-testid="lottery-won">
+                        <Link href={`/events/${ev.id}/buy${demoQuery}`} className="btn btn-primary btn-lg w-full" data-testid="lottery-buy">
+                          {lotteryInfo.myQualification === 'PROMOTED' ? '候補遞補成功，前往購票' : '你中籤了，前往購票'}
+                        </Link>
+                        {lotteryInfo.myQualificationDeadline && (
+                          <p className="text-[0.85rem] text-ink-soft">
+                            請在 {formatEventDate(lotteryInfo.myQualificationDeadline)} 前完成付款，逾時資格會讓給候補。
+                          </p>
+                        )}
+                      </div>
+                    )}
                     {lotteryInfo?.myRegistered ? (
                       <div className="flex items-center gap-3 rounded-lg bg-refund-soft p-3" data-testid="lottery-registered">
                         <Ball n="✓" c="green" size="sm" />
