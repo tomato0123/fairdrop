@@ -42,3 +42,16 @@
 - 不刪測試、不放寬斷言。
 - 程式碼註解與 commit 訊息用英文；介面、文件、回覆用繁體中文。
 - 每完成一個可運作的段落就 commit，訊息寫清楚做了什麼、怎麼驗證。
+
+## 接手後進度（2026-12-06，分支 `claude/elegant-franklin-u58lkw`，基於 `24190c8`）
+
+| 待辦 | 狀態 | 位置／證據 |
+| --- | --- | --- |
+| 已知問題 1：一個 ME ID 只算一個人 | ✅ 已確認並補測試；另修正「不要求 ME ID 的活動，先報名再驗證可再報一次」 | `apps/api/test/identity.one-person.test.ts`、`participant-identity.ts` |
+| 1. 整合檢查 | ✅ 找到並修正 3 個問題：抽籤 Merkle root 順序不一致、有押金的抽籤沒有開獎期限、中籤者在網頁上沒有購票入口；`/api/demo/time-travel` 在非 demo 模式回 404（有測試） | `apps/api/test/deposits.flow.test.ts` |
+| 2. Playwright E2E 與截圖 | ✅ 完整流程通過，8 張截圖已更新 | `e2e/demo-flow.spec.ts`、`docs/screenshots/` |
+| 3. 文件 | ✅ 作品說明書 §5.1、§5.2 用實測輸出填寫；README 已更新 | `evidence/tests/20261206T135907Z.txt` |
+| 4. 簡報 | 進行中 | 見上方連結 |
+| 5. 開 PR | 這個環境推不上 `tomato0123/fairdrop`（GitHub 回 403），commit 都在本機分支 | — |
+
+已知問題 2（`FairDropEscrow` 尚未部署）維持原狀：需要使用者自己在 `.env` 填測試用私鑰後執行 `npm run deploy:escrow`。

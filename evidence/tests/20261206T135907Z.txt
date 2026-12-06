@@ -1,0 +1,108 @@
+# FairDrop test run 20261206T135907Z (UTC)
+# commit: cc4f773  node: v22.23.5  os: Linux
+# DATABASE_URL empty -> PostgreSQL tests skipped
+
+$ npx vitest run --reporter=verbose
+ RUN  v5.1.2 /home/user/fairdrop
+ ✓ contracts/test/ticket721.v1.test.ts > FairDropTicket721 v1 (OpenZeppelin ERC-721 + Controlled Official Transfer) > supports ERC-721 interface, officialTransfer, and blocks direct transferFrom and post-checkIn/revoke/expiry transfers 1438ms
+ ✓ contracts/test/escrow.v1.test.ts > FairDropEscrow v1 (deposit + organizer bond escrow, native MEC) > compiles for evmVersion paris (no PUSH0) and exposes the spec §8 functions 4ms
+ ✓ contracts/test/escrow.v1.test.ts > FairDropEscrow v1 (deposit + organizer bond escrow, native MEC) > createEvent validates id, schedule and duplicates, and stores the bond and organizer 122ms
+ ✓ contracts/test/escrow.v1.test.ts > FairDropEscrow v1 (deposit + organizer bond escrow, native MEC) > happy path (TO_ATTENDEES): register -> winners -> losers claim -> check-in -> settle -> bonus; balances conserve 148ms
+ ✓ contracts/test/escrow.v1.test.ts > FairDropEscrow v1 (deposit + organizer bond escrow, native MEC) > TO_ORGANIZER policy credits the no-show pool to the organizer; bonus is not claimable 74ms
+ ✓ contracts/test/escrow.v1.test.ts > FairDropEscrow v1 (deposit + organizer bond escrow, native MEC) > TO_ATTENDEES: uneven split leaves dust for the platform; zero attendees falls back to the organizer 112ms
+ ✓ contracts/test/escrow.v1.test.ts > FairDropEscrow v1 (deposit + organizer bond escrow, native MEC) > rejects a second registration by the same nullifier, even from another account with a valid signature 45ms
+ ✓ contracts/test/escrow.v1.test.ts > FairDropEscrow v1 (deposit + organizer bond escrow, native MEC) > rejects bad, foreign, mis-bound and expired attester signatures 88ms
+ ✓ contracts/test/escrow.v1.test.ts > FairDropEscrow v1 (deposit + organizer bond escrow, native MEC) > rejects wrong deposit amounts, unknown events, zero nullifier and late registration 60ms
+ ✓ contracts/test/escrow.v1.test.ts > FairDropEscrow v1 (deposit + organizer bond escrow, native MEC) > enforces setWinners/finalizeResults authorization and revealDeadline 71ms
+ ✓ contracts/test/escrow.v1.test.ts > FairDropEscrow v1 (deposit + organizer bond escrow, native MEC) > cancelMissingReveal: rejected before/at deadline; afterwards everyone gets deposit + equal bond share, dust to platform 84ms
+ ✓ contracts/test/escrow.v1.test.ts > FairDropEscrow v1 (deposit + organizer bond escrow, native MEC) > cancelMissingReveal with zero registrants sends the whole slashed bond to platform dust 15ms
+ ✓ contracts/test/escrow.v1.test.ts > FairDropEscrow v1 (deposit + organizer bond escrow, native MEC) > makes double refunds impossible (claim twice, check-in twice, claim after check-in, withdraw twice) 53ms
+ ✓ contracts/test/escrow.v1.test.ts > FairDropEscrow v1 (deposit + organizer bond escrow, native MEC) > settleNoShows: rejected before/at eventEnd and when run twice; check-in closes after settlement 65ms
+ ✓ contracts/test/escrow.v1.test.ts > FairDropEscrow v1 (deposit + organizer bond escrow, native MEC) > blocks reentrancy from a malicious receiver on claimRefund and withdraw 67ms
+ ✓ contracts/archive/poc-v0/fairdrop.test.ts > FairDropProofRegistry & FairDropTicket721 EVM Unit Tests (Sections 7, 10, 14) > compiles FairDropProofRegistry cleanly and executes full proof lifecycle + state-lock guards + Path B attestation 1022ms
+ ✓ apps/api/test/identity.test.ts > M4 Identity API & AttesterService -> FairDropProofRegistry v1 E2E > returns explicit DEMO flag in demo mode and 503 on network error (never false NOT_BOUND) 157ms
+ ✓ apps/api/test/identity.test.ts > M4 Identity API & AttesterService -> FairDropProofRegistry v1 E2E > signs EIP-712 attestation via AttesterService and consumes it on FairDropProofRegistry v1 1569ms
+ ✓ contracts/archive/poc-v0/fairdrop.test.ts > FairDropProofRegistry & FairDropTicket721 EVM Unit Tests (Sections 7, 10, 14) > Section 14: compiles and tests FairDropTicket721 minting, official transfer, and transfer blocks on check-in/revoke/expiry 370ms
+ ✓ apps/api/test/venue.exceptions.test.ts > PRD v2.1 venue ticketing: seat selection, queue and exception handling > exposes venue zones, labels the map as Demo, and hides raw queue sequence from buyers 237ms
+ ✓ apps/api/test/venue.exceptions.test.ts > PRD v2.1 venue ticketing: seat selection, queue and exception handling > locks seats atomically, then voluntary cancel releases the seat and promotes the waitlist 106ms
+ ✓ apps/api/test/venue.exceptions.test.ts > PRD v2.1 venue ticketing: seat selection, queue and exception handling > only one of two concurrent buyers wins the same seat 47ms
+ ✓ apps/api/test/venue.exceptions.test.ts > PRD v2.1 venue ticketing: seat selection, queue and exception handling > voluntary leave from the waiting room cancels the queue entry immediately 22ms
+ ✓ apps/api/test/venue.exceptions.test.ts > PRD v2.1 venue ticketing: seat selection, queue and exception handling > disconnect within the grace period recovers the queue; beyond it becomes ABANDONED 38ms
+ ✓ apps/api/test/venue.exceptions.test.ts > PRD v2.1 venue ticketing: seat selection, queue and exception handling > a reserved seat survives disconnect, but an unpaid order expires and promotes the waitlist 73ms
+ ✓ apps/api/test/venue.exceptions.test.ts > PRD v2.1 venue ticketing: seat selection, queue and exception handling > never releases a paid ticket when its queue qualification window elapses 45ms
+ ✓ apps/api/test/venue.exceptions.test.ts > PRD v2.1 venue ticketing: seat selection, queue and exception handling > demo exception simulator drives crowd, grace recovery, abandonment and payment timeout 95ms
+ ✓ apps/api/test/deposits.flow.test.ts > Deposits, organizer bond and no-show settlement (SPEC_DEPOSIT_BOND) > lottery deposits: losers refunded at draw, attendee refunded at check-in, no-show forfeited to attendees 416ms
+ ✓ apps/api/test/deposits.flow.test.ts > Deposits, organizer bond and no-show settlement (SPEC_DEPOSIT_BOND) > missing reveal: after revealDeadline anyone cancels, deposits are refunded and the bond is split 79ms
+ ✓ apps/api/test/deposits.flow.test.ts > Deposits, organizer bond and no-show settlement (SPEC_DEPOSIT_BOND) > refuses a lottery event with deposit or bond but no reveal deadline 42ms
+ ✓ apps/api/test/deposits.flow.test.ts > Deposits, organizer bond and no-show settlement (SPEC_DEPOSIT_BOND) > time travel does not exist outside demo mode 22ms
+ ✓ contracts/test/registry.v1.test.ts > FairDropProofRegistry v1 (EIP-712, AccessControl, Registration Window, Anchor) > enforces full lifecycle, state locks, anchorRecord, and EIP-712 Attestation security checks 1631ms
+ ✓ apps/api/test/api.flows.test.ts > End-to-End API Flows: FastPass, LuckyDraw, Mock Payment, QR Check-in, Blockchain Status > completes Event -> FastPass Queue -> Order -> Mock Payment -> QR Check-in & LuckyDraw Bundle + Proof API 359ms
+ ✓ apps/api/test/api.flows.test.ts > End-to-End API Flows: FastPass, LuckyDraw, Mock Payment, QR Check-in, Blockchain Status > supports 2-user official transfer by wallet address, old QR invalidation, and demo-login when ME_ID_MODE=demo 26ms
+ ✓ apps/api/test/identity.one-person.test.ts > One ME ID = one participant across wallets > lottery: the second wallet of the same ME ID cannot register again 175ms
+ ✓ apps/api/test/identity.one-person.test.ts > One ME ID = one participant across wallets > FastPass: one queue slot and one shared maxPerUser across both wallets 43ms
+ ✓ apps/api/test/identity.one-person.test.ts > One ME ID = one participant across wallets > events without requireMeId: verifying later does not give the same wallet a second entry 34ms
+ ✓ apps/api/test/auth.test.ts > M3 Auth & API Skeleton (PRD §27.1, §32.1) > issues one-time expiring nonces, verifies wallet signature, sets HttpOnly cookie, and blocks replay/expiry 253ms
+ ✓ apps/api/test/auth.test.ts > M3 Auth & API Skeleton (PRD §27.1, §32.1) > redacts wallet addresses and DIDs in log output 1ms
+ ✓ packages/lottery/test/lottery.v1_1.test.ts > M7 LuckyDraw v1.1.0, Merkle Proofs & drand BLS Verification (PRD §9, §11, §32.4) > runs Demo C (500 participants -> 100 winners + 50 capped waitlist), verifies drand BLS & individual Merkle Proofs 191ms
+ ✓ packages/lottery/test/lottery.v1_1.test.ts > M7 LuckyDraw v1.1.0, Merkle Proofs & drand BLS Verification (PRD §9, §11, §32.4) > rejects tampered drand BLS signature by 1 byte and covers all 4 cancellation states 40ms
+ ✓ poc/lottery/lottery.test.ts > FairDrop Lottery PoC (Section 9) > produces 100% identical winners, waitlist, and roots across 100 runs (even with shuffled input order) 212ms
+ ✓ poc/lottery/lottery.test.ts > FairDrop Lottery PoC (Section 9) > detects modified seed and enters CANCELLED_INVALID_REVEAL when seed mismatches commitment 16ms
+ ✓ poc/lottery/lottery.test.ts > FairDrop Lottery PoC (Section 9) > changes Merkle Root when participant list is modified and rejects duplicate participants 2ms
+ ✓ poc/lottery/lottery.test.ts > FairDrop Lottery PoC (Section 9) > never exceeds quota, never selects duplicate winners, and handles quota > participant count 3ms
+ ✓ poc/lottery/lottery.test.ts > FairDrop Lottery PoC (Section 9) > enters CANCELLED_MISSING_REVEAL on missing seed and rejects post-hoc algorithm version changes 1ms
+ ✓ poc/lottery/lottery.test.ts > FairDrop Lottery PoC (Section 9) > allows independent third-party bundle verification and catches tampered winners 3ms
+ ✓ apps/api/test/events.test.ts > M5 Events Management API (PRD §18, §26.2, §32.7) > creates all 3 modes, computes deterministic settingsHash, rejects invalid pools, and locks allocation rules on publish 208ms
+ ✓ packages/allocation/test/hybrid.v2.test.ts > M8 Hybrid Orchestrator (PRD §8, §13.3, Demo B) > executes Demo B: 70 FastPass + 30 Lottery = 100, 2 timed-out FastPass reallocated to 32 Lottery, cross-pool exclusion 123ms
+ ✓ packages/me-sdk-adapter/test/adapter.test.ts > M4 ME ID Adapter & Policy (PRD §10, §32.1) > enforces KYC eligibility policy and rejects inactive or insufficient KYC accounts 2ms
+ ✓ packages/me-sdk-adapter/test/adapter.test.ts > M4 ME ID Adapter & Policy (PRD §10, §32.1) > explicitly tags DEMO mode results and isolates per-event participant keys 2ms
+ ✓ packages/me-sdk-adapter/test/adapter.test.ts > M4 ME ID Adapter & Policy (PRD §10, §32.1) > throws NETWORK_ERROR when Hub endpoint is unreachable instead of treating as NOT_BOUND 19ms
+ ✓ packages/me-sdk-adapter/test/adapter.rest.test.ts > bech32 address conversion > encodes the same 20 bytes as me1… and round-trips (testnet pair) 4ms
+ ✓ packages/me-sdk-adapter/test/adapter.rest.test.ts > ME_ID_MODE=rest (no SDK) > finds the ME ID through the ETH sub-account using the me1 form of the wallet 7ms
+ ✓ packages/me-sdk-adapter/test/adapter.rest.test.ts > ME_ID_MODE=rest (no SDK) > derives the same didReferenceHash / participant key whichever account (sub or main) is used 2ms
+ ✓ packages/me-sdk-adapter/test/adapter.rest.test.ts > ME_ID_MODE=rest (no SDK) > falls back to the main-account lookup when the wallet is not a sub-account 2ms
+ ✓ packages/me-sdk-adapter/test/adapter.rest.test.ts > ME_ID_MODE=rest (no SDK) > reports NOT_BOUND when both lookups say not found, or a 200 has no info.did 4ms
+ ✓ packages/me-sdk-adapter/test/adapter.rest.test.ts > ME_ID_MODE=rest (no SDK) > accepts only DID_STATUS_ACTIVE and applies the KYC policy 2ms
+ ✓ packages/me-sdk-adapter/test/adapter.rest.test.ts > ME_ID_MODE=rest (no SDK) > throws NETWORK_ERROR on outages instead of NOT_BOUND 2ms
+ ✓ packages/me-sdk-adapter/test/adapter.rest.test.ts > ME_ID_MODE=rest (no SDK) > rejects malformed addresses without any network call 1ms
+ ✓ packages/me-sdk-adapter/test/adapter.rest.test.ts > ME_ID_MODE=rest (no SDK) > checks the hub network id over REST 2ms
+ ✓ packages/me-sdk-adapter/test/adapter.rest.test.ts > demo mode aliases > maps several wallets to one demo DID so they share participant keys 1ms
+ ↓ packages/me-sdk-adapter/test/adapter.rest.test.ts > ME_ID_MODE=rest live smoke (ME_LIVE=1) > resolves the known testnet sub-account
+ ✓ packages/shared/test/settings-hash.test.ts > canonical settingsHash > keeps the pre-deposit hash byte-identical when no deposit block is given (frozen vector) 2ms
+ ✓ packages/shared/test/settings-hash.test.ts > canonical settingsHash > is independent of ticket type and key order 7ms
+ ✓ packages/shared/test/settings-hash.test.ts > canonical settingsHash > commits to every deposit setting: changing any one of them changes the hash 1ms
+ ✓ packages/shared/test/settings-hash.test.ts > canonical settingsHash > treats an undefined revealDeadline the same as an absent one 0ms
+ ✓ packages/ticketing/test/ticketing.rotating-qr-resale.test.ts > SPEC §6 rotating QR > signs issuedAtMs/expiresAtMs and rejects a QR older than the rotation window + 5 s grace 6ms
+ ✓ packages/ticketing/test/ticketing.rotating-qr-resale.test.ts > SPEC §5 resale price cap > stores askPriceCents, defaults to a gift, and enforces face value when the cap is on 1ms
+ ✓ packages/ticketing/test/ticketing.rotating-qr-resale.test.ts > SPEC §5 resale price cap > counts paid + live pending quantity per participant and ticket type 0ms
+ ✓ packages/ticketing/test/ticketing.v2.test.ts > M9 Ticketing, Mock Payment, QR Check-in & 2-Step Official Transfer (PRD §14-16, §32.5) > enforces Mock Payment notice, idempotency, atomic 10-scanner QR check-in, and 2-step transfer invalidating old QR 6ms
+ ✓ poc/fastpass/fastpass.test.ts > FastPass Concurrency, Hybrid Pools, Mock Payment & QR Ticket PoC (Sections 11-14) > Section 11: handles 120 concurrent FastPass requests for 10 tickets with 0 oversell, monotonic sequence, and timeout promotion 9ms
+ ✓ poc/fastpass/fastpass.test.ts > FastPass Concurrency, Hybrid Pools, Mock Payment & QR Ticket PoC (Sections 11-14) > Section 12: enforces Hybrid 70 FastPass + 30 Lottery = 100 invariant, cross-pool exclusion, and timeout reallocation 6ms
+ ✓ poc/fastpass/fastpass.test.ts > FastPass Concurrency, Hybrid Pools, Mock Payment & QR Ticket PoC (Sections 11-14) > Section 13 & 14: enforces Mock Payment security, atomic QR check-in, and official transfer invalidating old QR tokens 2ms
+ ✓ apps/api/test/chain.outbox.test.ts > M10 Blockchain Outbox Service (PRD §27.7, §32.6) > shows PENDING after broadcast, CONFIRMED only after receipt, retries RPC errors, and deduplicates by idempotencyKey 2ms
+ ✓ packages/allocation/test/fastpass.v2.test.ts > M6 FastPass v2 Allocation Engine (PRD §7, §12, §32.2) > rejects requests before salesOpensAtMs, supports maxPerUser=2, and handles Idempotency-Key safely 6ms
+ ✓ packages/allocation/test/fastpass.v2.test.ts > M6 FastPass v2 Allocation Engine (PRD §7, §12, §32.2) > handles 120 concurrent requests for 10 tickets with zero oversell and promotes waitlist on expiry 7ms
+stderr | apps/api/test/db.integration.test.ts
+◇ injected env (30) from .env
+ ↓ apps/api/test/db.integration.test.ts > PostgreSQL Real DB Integration: Auth & 120-Concurrent FastPass > persists AuthNonce, User, WalletAccount, and Session in PostgreSQL
+ ↓ apps/api/test/db.integration.test.ts > PostgreSQL Real DB Integration: Auth & 120-Concurrent FastPass > enforces zero oversell across 50 concurrent FastPass requests on real PostgreSQL FOR UPDATE
+ Test Files  22 passed | 1 skipped (23)
+      Tests  76 passed | 3 skipped (79)
+   Start at  13:59:07
+   Duration  12.37s (import 59%, tests 38%, transform 3%)
+    Isolate  23 workers spawned · ~109ms startup each (spawn + environment, per file)
+             at least ~730ms faster with isolate: false — reuses workers across files instead of one per file
+
+$ npm run typecheck
+> tsc --noEmit
+
+
+$ npm run typecheck --prefix apps/web
+> tsc --noEmit
+
+
+$ npm run e2e
+> fairdrop-me-poc@0.1.0 e2e
+> playwright test
+Running 1 test using 1 worker
+  ✓  1 e2e/demo-flow.spec.ts:56:1 › LuckyDraw with deposit and bond: register, draw, buy, rotating-QR check-in, no-show settlement (11.5s)
+  1 passed (12.3s)
