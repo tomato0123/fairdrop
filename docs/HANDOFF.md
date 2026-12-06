@@ -51,7 +51,7 @@
 | 1. 整合檢查 | ✅ 找到並修正 3 個問題：抽籤 Merkle root 順序不一致、有押金的抽籤沒有開獎期限、中籤者在網頁上沒有購票入口；`/api/demo/time-travel` 在非 demo 模式回 404（有測試） | `apps/api/test/deposits.flow.test.ts` |
 | 2. Playwright E2E 與截圖 | ✅ 完整流程通過，8 張截圖已更新 | `e2e/demo-flow.spec.ts`、`docs/screenshots/` |
 | 3. 文件 | ✅ 作品說明書 §5.1、§5.2 用實測輸出填寫；README 已更新 | `evidence/tests/20261206T135907Z.txt` |
-| 4. 簡報 | 進行中 | 見上方連結 |
+| 4. 簡報 | ⚠️ 原簡報（上方連結）在接手帳號下讀不到，無法直接修改；改為另建一份只含這 3 張的補充簡報（id 沿用 `demo-1`、`demo-2`、`evidence`），並匯出 3 頁 PDF 給使用者，數字全部取自上面的證據檔。需要由原簡報的擁有者把這 3 張併入 | https://claude.ai/artifact/D8dstnGtM6VPt3gjegosgG |
 | 5. 開 PR | 這個環境推不上 `tomato0123/fairdrop`（GitHub 回 403），commit 都在本機分支 | — |
 
 已知問題 2（`FairDropEscrow` 尚未部署）維持原狀：需要使用者自己在 `.env` 填測試用私鑰後執行 `npm run deploy:escrow`。
