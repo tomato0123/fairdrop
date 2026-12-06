@@ -9,7 +9,7 @@ import {
   type EventStatus,
   type NoShowPolicy,
 } from '@fairdrop/shared';
-import { isValidMecAmount, normalizeMec } from './mec-amount.js';
+import { isValidMecAmount, normalizeMec, parseMec } from './mec-amount.js';
 
 /** Default reveal deadline for lottery modes: regClosesAt + 24 h (SPEC §1). */
 export const DEFAULT_REVEAL_DELAY_MS = 24 * 3600_000;
@@ -215,6 +215,16 @@ export class EventService {
       }
       if (deadlineMs !== undefined && !Number.isNaN(deadlineMs)) {
         settings.revealDeadline = new Date(deadlineMs).toISOString();
+      }
+      // Without a deadline the bond is never locked and cancel-missing-reveal can never fire, so
+      // deposits locked at registration could stay locked forever if the organizer never reveals.
+      const hasMoney = parseMec(settings.depositAmountMec) > 0n || parseMec(settings.organizerBondMec) > 0n;
+      if (hasMoney && !settings.revealDeadline) {
+        throw new EventServiceError(
+          400,
+          'REVEAL_DEADLINE_REQUIRED',
+          'Lottery events with a deposit or organizer bond need revealDeadline (or regClosesAt, which defaults it to +24 h)'
+        );
       }
     }
     return settings;

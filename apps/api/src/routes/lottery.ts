@@ -3,6 +3,7 @@ import {
   DRAND_QUICKNET_CHAIN_HASH,
   LOTTERY_ALGORITHM_VERSION_V1_1,
   buildMerkleTree,
+  canonicalizeParticipants,
   createSeedCommitmentV1_1,
   drandRoundMessage,
   executeLotteryV1_1,
@@ -63,6 +64,15 @@ const executeLotterySchema = z.object({
     })
     .optional(),
 });
+
+/**
+ * Participant Merkle root over the canonical (sorted) participant list. executeLotteryV1_1
+ * canonicalizes before comparing, so a root built in registration order would not match it and
+ * every draw with two or more participants would end as CANCELLED_INVALID_PARTICIPANT_ROOT.
+ */
+function participantRootOf(participants: ParticipantEntry[]): `0x${string}` {
+  return buildMerkleTree(canonicalizeParticipants(participants).map(serializeCanonicalLeaf)).root;
+}
 
 export function registerLotteryRoutes(
   app: FastifyInstance,
@@ -281,8 +291,7 @@ export function registerLotteryRoutes(
     if (!run) return reply.code(404).send({ error: 'LOTTERY_NOT_INITIALIZED' });
 
     run.locked = true;
-    const tree = buildMerkleTree(run.participants.map(serializeCanonicalLeaf));
-    run.participantMerkleRoot = tree.root;
+    run.participantMerkleRoot = participantRootOf(run.participants);
 
     await deps.authStore.writeAuditLog({
       actorId: session.userId,
@@ -354,9 +363,7 @@ export function registerLotteryRoutes(
 
     run.locked = true;
     if (!run.participantMerkleRoot) {
-      run.participantMerkleRoot = buildMerkleTree(
-        run.participants.map(serializeCanonicalLeaf)
-      ).root;
+      run.participantMerkleRoot = participantRootOf(run.participants);
     }
 
     const bundle = executeLotteryV1_1({

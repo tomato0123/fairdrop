@@ -34,7 +34,8 @@ export default function CreateEventPage() {
   // Deposit & bond (docs/SPEC_DEPOSIT_BOND.md §1)
   const [depositAmountMec, setDepositAmountMec] = useState('50');
   const [organizerBondMec, setOrganizerBondMec] = useState('500');
-  const [revealDeadline, setRevealDeadline] = useState('');
+  // The form sends no regClosesAt, so the server cannot default the deadline: prefill one day before the show.
+  const [revealDeadline, setRevealDeadline] = useState('2026-12-30T19:00');
   const [noShowPolicy, setNoShowPolicy] = useState<NoShowPolicy>('TO_ATTENDEES');
   const [resalePriceCap, setResalePriceCap] = useState(true);
   const [qrRotationSec, setQrRotationSec] = useState(30);
@@ -324,10 +325,20 @@ export default function CreateEventPage() {
                 </div>
                 <div>
                   <label className="field-label" htmlFor="c-reveal">
-                    最晚開獎時間（選填）
+                    最晚開獎時間
                   </label>
-                  <input id="c-reveal" type="datetime-local" value={revealDeadline} onChange={(e) => setRevealDeadline(e.target.value)} className="field" />
-                  <p className="mt-1 text-[0.8rem] text-ink-soft">不填時為報名截止後 24 小時。</p>
+                  <input
+                    id="c-reveal"
+                    type="datetime-local"
+                    value={revealDeadline}
+                    onChange={(e) => setRevealDeadline(e.target.value)}
+                    required={Number(depositAmountMec) > 0 || Number(organizerBondMec) > 0}
+                    className="field"
+                    data-testid="create-reveal-deadline"
+                  />
+                  <p className="mt-1 text-[0.8rem] text-ink-soft">
+                    超過這個時間還沒開獎，任何人都能取消抽籤：押金全數退回，保證金平分給報名者。有收押金或保證金時必填。
+                  </p>
                 </div>
               </>
             )}
