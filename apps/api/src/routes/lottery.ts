@@ -11,17 +11,24 @@ import {
   type FairDropLotteryBundleV1_1,
   type ParticipantEntry,
 } from '@fairdrop/lottery';
-import { deriveParticipantKey } from '@fairdrop/me-sdk-adapter';
 import { bls12_381 } from '@noble/curves/bls12-381';
 import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
 import type { ApiConfig } from '../config.js';
 import type { AuthStore } from '../lib/auth-store.js';
-import type { EventService } from '../services/events.js';
+import type { DepositFlows } from '../services/deposit-flows.js';
+import { DepositServiceError, type DepositService } from '../services/deposits.js';
+import type { EventRecord, EventService } from '../services/events.js';
+import {
+  lotteryStanding,
+  startQualifications,
+  type LotteryRunQualificationView,
+} from '../services/lottery-qualification.js';
 import type { NotificationService } from '../services/notifications.js';
+import type { ParticipantIdentityService } from '../services/participant-identity.js';
 import { SESSION_COOKIE_NAME, hashSessionToken } from './auth.js';
 
-export interface LotteryRunMemory {
+export interface LotteryRunMemory extends LotteryRunQualificationView {
   eventId: string;
   seedCommitment: `0x${string}`;
   winnerQuota: number;
@@ -31,6 +38,8 @@ export interface LotteryRunMemory {
   locked: boolean;
   participantMerkleRoot?: `0x${string}`;
   bundle?: FairDropLotteryBundleV1_1;
+  /** participantKey -> userId of the registrant (for refunds, bond shares and notifications). */
+  registrantUserIds?: Record<string, string>;
 }
 
 const initLotterySchema = z.object({
@@ -65,10 +74,26 @@ export function registerLotteryRoutes(
     config: ApiConfig;
     /** Demo-only: secret seeds of pre-seeded demo lotteries, retrievable by the event organizer in ME_ID_MODE=demo. */
     demoSeeds?: Map<string, string>;
+    identity: ParticipantIdentityService;
+    depositService?: DepositService;
+    depositFlows?: DepositFlows;
     now?: () => Date;
   }
 ): void {
   const getNow = deps.now ?? (() => new Date());
+
+  function findEvent(eventId: string): EventRecord | undefined {
+    try {
+      return deps.eventService?.getEvent(eventId);
+    } catch {
+      return undefined;
+    }
+  }
+
+  /** Event-scoped clock (demo time travel moves it); falls back to real time. */
+  function eventNowMs(eventId: string): number {
+    return deps.depositFlows?.eventNowMs(eventId) ?? getNow().getTime();
+  }
 
   /** Only the event's organizer may run lottery admin actions. Unknown events (no EventService record) are allowed for API-level tests. */
   function ensureOrganizer(session: { userId: string }, eventId: string, reply: any): boolean {
@@ -103,9 +128,6 @@ export function registerLotteryRoutes(
     return session;
   }
 
-  function participantKeyFor(userId: string, eventId: string): string {
-    return deriveParticipantKey(deps.config.PARTICIPANT_HMAC_SECRET, eventId, userId);
-  }
 
   app.post('/api/events/:id/lottery/init', async (request, reply) => {
     const session = await requireSession(request, reply);
@@ -123,6 +145,32 @@ export function registerLotteryRoutes(
       return reply.code(400).send({ error: 'INVALID_REQUEST', details: parsed.error.flatten() });
     }
 
+    const ev = findEvent(eventId);
+    if (ev?.revealDeadline && eventNowMs(eventId) > new Date(ev.revealDeadline).getTime()) {
+      return reply.code(409).send({
+        error: 'REVEAL_DEADLINE_PASSED',
+        message: '開獎期限已過，不能再公布 Seed Commitment',
+      });
+    }
+
+    // SPEC §3: the organizer bond is locked together with the seed commitment.
+    let bond = null;
+    if (ev && deps.depositService && ev.revealDeadline) {
+      try {
+        bond = deps.depositService.lockBond({
+          eventId,
+          organizerId: ev.organizerId,
+          amountMec: ev.organizerBondMec,
+          revealDeadline: ev.revealDeadline,
+        });
+      } catch (err) {
+        if (err instanceof DepositServiceError) {
+          return reply.code(err.statusCode).send({ error: err.code, message: err.message });
+        }
+        throw err;
+      }
+    }
+
     const seedCommitment = createSeedCommitmentV1_1(eventId, parsed.data.secretSeed);
     const run: LotteryRunMemory = {
       eventId,
@@ -132,6 +180,7 @@ export function registerLotteryRoutes(
       expectedBeaconRound: parsed.data.expectedBeaconRound,
       participants: [],
       locked: false,
+      registrantUserIds: {},
     };
     deps.runs.set(eventId, run);
 
@@ -149,6 +198,8 @@ export function registerLotteryRoutes(
       seedCommitment,
       algorithmVersion: LOTTERY_ALGORITHM_VERSION_V1_1,
       expectedBeaconRound: run.expectedBeaconRound,
+      revealDeadline: ev?.revealDeadline,
+      bond,
     });
   });
 
@@ -163,14 +214,20 @@ export function registerLotteryRoutes(
         message: '主辦方尚未初始化抽籤 Seed Commitment（請主辦方至活動管理頁先執行「初始化抽籤」）',
       });
     }
-    if (run.locked) {
+    if (run.locked || run.cancelledAtIso) {
       return reply.code(409).send({
         error: 'PARTICIPANTS_LOCKED',
         message: '此活動抽籤參與者名單已鎖定，無法再報名',
       });
     }
 
-    const participantKey = participantKeyFor(session.userId, eventId);
+    const ev = findEvent(eventId);
+    // One person = one entry: the key comes from the verified ME ID, not from the wallet.
+    const keyRes = await deps.identity.participantKeyForSession(session, ev, eventId);
+    if (!keyRes.ok) {
+      return reply.code(keyRes.statusCode).send({ error: keyRes.error, message: keyRes.message });
+    }
+    const participantKey = keyRes.participantKey;
 
     if (run.participants.some((p) => p.participantKey === participantKey)) {
       return reply.code(409).send({
@@ -178,11 +235,32 @@ export function registerLotteryRoutes(
         message: '同一身分在此活動僅限報名抽籤一次，不可重複報名',
       });
     }
+
+    // SPEC §2: registering locks the participant deposit (reused later by the order if they win).
+    let deposit = null;
+    if (ev && deps.depositService) {
+      try {
+        deposit = deps.depositService.lockDeposit({
+          eventId,
+          userId: session.userId,
+          participantKey,
+          amountMec: ev.depositAmountMec,
+          source: 'LOTTERY_REGISTRATION',
+        }).deposit;
+      } catch (err) {
+        if (err instanceof DepositServiceError) {
+          return reply.code(err.statusCode).send({ error: err.code, message: err.message });
+        }
+        throw err;
+      }
+    }
+
     run.participants.push({
       participantKey,
       registeredAtIso: getNow().toISOString(),
       ticketTier: 'GA',
     });
+    run.registrantUserIds = { ...(run.registrantUserIds ?? {}), [participantKey]: session.userId };
 
     deps.notifications?.push({
       userId: session.userId,
@@ -191,7 +269,7 @@ export function registerLotteryRoutes(
       body: `已登記參與抽籤（匿名識別碼 ${participantKey.slice(0, 14)}...）`,
     });
 
-    return reply.code(201).send({ eventId, participantKey, count: run.participants.length });
+    return reply.code(201).send({ eventId, participantKey, count: run.participants.length, deposit });
   });
 
   app.post('/api/events/:id/lottery/lock', async (request, reply) => {
@@ -233,10 +311,24 @@ export function registerLotteryRoutes(
     if (!ensureOrganizer(session, eventId, reply)) return;
     const run = deps.runs.get(eventId);
     if (!run) return reply.code(404).send({ error: 'LOTTERY_NOT_INITIALIZED' });
+    if (run.cancelledAtIso) {
+      return reply.code(409).send({
+        error: 'LOTTERY_CANCELLED',
+        message: '此抽籤已因逾時未開獎而取消，不能再開獎',
+      });
+    }
     if (run.bundle) {
       return reply.code(409).send({
         error: 'LOTTERY_ALREADY_EXECUTED',
         message: '抽籤已完成並鎖定結果，不可重新抽籤或改寫',
+      });
+    }
+    const ev = findEvent(eventId);
+    if (ev?.revealDeadline && eventNowMs(eventId) > new Date(ev.revealDeadline).getTime()) {
+      return reply.code(409).send({
+        error: 'REVEAL_DEADLINE_PASSED',
+        message: '已超過開獎期限，不能再開獎；任何人都可以取消此抽籤並分配保證金',
+        revealDeadline: ev.revealDeadline,
       });
     }
 
@@ -284,6 +376,25 @@ export function registerLotteryRoutes(
 
     run.bundle = bundle;
 
+    // SPEC §2/§3: a valid reveal before the deadline returns the bond; losers get their deposit back.
+    // Waitlisted participants keep theirs locked until promoted or settled. An invalid reveal leaves
+    // everything locked: after revealDeadline anyone can cancel-missing-reveal (bond slashed).
+    let refundedCount = 0;
+    let bond = deps.depositService?.getBond(eventId) ?? null;
+    if (bundle.status === 'COMPLETED') {
+      const keep = new Set([...bundle.winners, ...bundle.waitlist].map((k) => k.toLowerCase()));
+      for (const p of run.participants) {
+        if (keep.has(p.participantKey.toLowerCase())) continue;
+        if (deps.depositService?.refund(eventId, p.participantKey, 'NOT_SELECTED')) refundedCount++;
+      }
+      bond = deps.depositService?.returnBond(eventId) ?? null;
+      startQualifications(
+        run,
+        eventNowMs(eventId),
+        ev ? new Date(ev.eventDate).getTime() : Number.MAX_SAFE_INTEGER
+      );
+    }
+
     await deps.authStore.writeAuditLog({
       actorId: session.userId,
       actorRole: session.role,
@@ -297,7 +408,27 @@ export function registerLotteryRoutes(
       }),
     });
 
-    return reply.send(bundle);
+    return reply.send({ ...bundle, refundedCount, bond });
+  });
+
+  // SPEC §3: any signed-in user may cancel a lottery whose organizer missed revealDeadline.
+  app.post('/api/events/:id/lottery/cancel-missing-reveal', async (request, reply) => {
+    const session = await requireSession(request, reply);
+    if (!session) return;
+    const { id: eventId } = request.params as { id: string };
+    if (!deps.depositFlows) return reply.code(503).send({ error: 'SERVICE_UNAVAILABLE' });
+    const res = deps.depositFlows.cancelMissingReveal(eventId);
+    if (res.statusCode === 200) {
+      await deps.authStore.writeAuditLog({
+        actorId: session.userId,
+        actorRole: session.role,
+        action: 'LOTTERY_CANCELLED_MISSING_REVEAL',
+        targetType: 'EVENT',
+        targetId: eventId,
+        summaryJson: JSON.stringify(res.body),
+      });
+    }
+    return reply.code(res.statusCode).send(res.body);
   });
 
   app.get('/api/events/:id/lottery/demo-seed', async (request, reply) => {
@@ -320,6 +451,8 @@ export function registerLotteryRoutes(
 
     let myParticipantKey: string | undefined;
     let myRegistered = false;
+    let myStanding: ReturnType<typeof lotteryStanding> | undefined;
+    const ev = findEvent(eventId);
     const rawCookie = request.cookies?.[SESSION_COOKIE_NAME];
     if (rawCookie) {
       const session = await deps.authStore.findSessionByTokenHash(
@@ -327,10 +460,11 @@ export function registerLotteryRoutes(
         getNow()
       );
       if (session) {
-        const key = participantKeyFor(session.userId, eventId);
-        if (run.participants.some((p) => p.participantKey === key)) {
+        const key = await deps.identity.peekParticipantKey(session.userId, ev, eventId);
+        if (key && run.participants.some((p) => p.participantKey === key)) {
           myParticipantKey = key;
           myRegistered = true;
+          myStanding = lotteryStanding(run, key);
         }
       }
     }
@@ -344,9 +478,22 @@ export function registerLotteryRoutes(
       participantsCount: run.participants.length,
       locked: run.locked,
       participantMerkleRoot: run.participantMerkleRoot,
-      status: run.bundle?.status ?? (run.locked ? 'PARTICIPANTS_LOCKED' : 'REGISTRATION_OPEN'),
+      status: run.cancelledAtIso
+        ? 'CANCELLED_MISSING_REVEAL'
+        : (run.bundle?.status ?? (run.locked ? 'PARTICIPANTS_LOCKED' : 'REGISTRATION_OPEN')),
       myRegistered,
       myParticipantKey,
+      revealDeadline: ev?.revealDeadline,
+      revealOverdue: deps.depositFlows?.isRevealOverdue(eventId) ?? false,
+      cancelledAtIso: run.cancelledAtIso,
+      // WINNER / PROMOTED may buy until myQualificationDeadline; WAITLISTED waits for promotion.
+      myQualification: myStanding?.standing,
+      myQualificationDeadline:
+        myStanding?.deadlineMs !== undefined ? new Date(myStanding.deadlineMs).toISOString() : undefined,
+      myDeposit:
+        myParticipantKey && deps.depositService
+          ? (deps.depositService.getLatest(eventId, myParticipantKey) ?? null)
+          : undefined,
     });
   });
 

@@ -9,6 +9,7 @@ import { Wallet } from 'ethers';
 import { describe, expect, it } from 'vitest';
 import { loadApiConfig } from '../src/config.js';
 import { buildServer } from '../src/server.js';
+import { verifiedMeIdAdapter } from './helpers.js';
 
 function signedBeacon(round: number): DrandBeaconRecord {
   const privKey = bls12_381.utils.randomPrivateKey();
@@ -43,7 +44,11 @@ describe('End-to-End API Flows: FastPass, LuckyDraw, Mock Payment, QR Check-in, 
   }
 
   it('completes Event -> FastPass Queue -> Order -> Mock Payment -> QR Check-in & LuckyDraw Bundle + Proof API', async () => {
-    const app = await buildServer({ config: loadApiConfig({ NODE_ENV: 'test' }) });
+    // The buyer holds a verified ME ID (the event requires one by default); the server stays in sdk mode.
+    const app = await buildServer({
+      config: loadApiConfig({ NODE_ENV: 'test' }),
+      identityAdapter: verifiedMeIdAdapter(),
+    });
     const cookie = await loginUser(app);
 
     // 1. Create & publish FastPass event
@@ -251,13 +256,46 @@ describe('End-to-End API Flows: FastPass, LuckyDraw, Mock Payment, QR Check-in, 
     const bobAddress = bobLogin.json().user.address;
     const bobCookie = String(bobLogin.headers['set-cookie']).split(';')[0];
 
+    // Orders need a real event and a purchase qualification (SPEC §0): Alice runs a small FastPass
+    // event (so she may also scan at its gate) and takes a queue slot before ordering.
+    async function qualifiedEvent(title: string) {
+      const ev = await app.inject({
+        method: 'POST',
+        url: '/api/events',
+        headers: { cookie: aliceCookie },
+        payload: {
+          title,
+          description: 'transfer / refund flow',
+          venue: 'Demo Hall',
+          eventDate: '2026-12-25T12:00:00Z',
+          allocationMode: 'FASTPASS',
+          ticketTypes: [
+            { name: 'GA', price: '10', totalQuantity: 5, maxPerUser: 1, fastPassQuota: 5, lotteryQuota: 0 },
+          ],
+        },
+      });
+      expect(ev.statusCode).toBe(201);
+      const eventId = ev.json().id as string;
+      await app.inject({ method: 'POST', url: `/api/events/${eventId}/publish`, headers: { cookie: aliceCookie } });
+      const q = await app.inject({
+        method: 'POST',
+        url: `/api/events/${eventId}/queue`,
+        headers: { cookie: aliceCookie },
+        payload: { quantity: 1 },
+      });
+      expect(q.json().record.status).toBe('RESERVED');
+      return { eventId, ticketTypeId: ev.json().ticketTypes[0].id as string };
+    }
+    const txEvent = await qualifiedEvent('Transfer Test Event');
+
     // Alice buys a ticket
     const ordRes = await app.inject({
       method: 'POST',
       url: '/api/orders',
       headers: { cookie: aliceCookie },
-      payload: { eventId: 'evt_tx_test', ticketTypeId: 'tt_1', quantity: 1, unitPriceCents: 1000 },
+      payload: { eventId: txEvent.eventId, ticketTypeId: txEvent.ticketTypeId, quantity: 1, unitPriceCents: 1000 },
     });
+    expect(ordRes.statusCode).toBe(201);
     const payRes = await app.inject({
       method: 'POST',
       url: `/api/orders/${ordRes.json().id}/mock-payment`,
@@ -294,17 +332,19 @@ describe('End-to-End API Flows: FastPass, LuckyDraw, Mock Payment, QR Check-in, 
       method: 'POST',
       url: '/api/check-in/verify',
       headers: { cookie: aliceCookie },
-      payload: { qr: aliceQr, scannerEventId: 'evt_tx_test', scannerId: 'gate_1' },
+      payload: { qr: aliceQr, scannerEventId: txEvent.eventId, scannerId: 'gate_1' },
     });
     expect(staleCheck.json().ok).toBe(false);
     expect(staleCheck.json().result).toBe('STALE_TRANSFERRED_TOKEN');
 
+    const refundEvent = await qualifiedEvent('Refund Test Event');
     const aliceOrd2 = await app.inject({
       method: 'POST',
       url: '/api/orders',
       headers: { cookie: aliceCookie },
-      payload: { eventId: 'evt_refund_test', ticketTypeId: 'tt_1', quantity: 1, unitPriceCents: 1000 },
+      payload: { eventId: refundEvent.eventId, ticketTypeId: refundEvent.ticketTypeId, quantity: 1, unitPriceCents: 1000 },
     });
+    expect(aliceOrd2.statusCode).toBe(201);
     const bobIdorAttempt = await app.inject({
       method: 'POST',
       url: `/api/orders/${aliceOrd2.json().id}/mock-payment`,

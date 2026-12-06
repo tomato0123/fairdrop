@@ -10,11 +10,12 @@ import cookie from '@fastify/cookie';
 import cors from '@fastify/cors';
 import rateLimit from '@fastify/rate-limit';
 import Fastify, { type FastifyInstance } from 'fastify';
-import { loadApiConfig, type ApiConfig } from './config.js';
+import { loadApiConfig, parseDemoAliases, type ApiConfig } from './config.js';
 import { InMemoryAuthStore, type AuthStore } from './lib/auth-store.js';
 import { redactObject } from './lib/logger.js';
 import { DEMO_PERSONAS, registerAuthRoutes } from './routes/auth.js';
 import { registerBlockchainRoutes } from './routes/blockchain.js';
+import { registerDepositRoutes } from './routes/deposits.js';
 import { registerEventRoutes } from './routes/events.js';
 import { registerFastPassRoutes } from './routes/fastpass.js';
 import { registerIdentityRoutes } from './routes/identity.js';
@@ -23,9 +24,13 @@ import { registerNotificationAndAdminRoutes } from './routes/notifications-admin
 import { registerTicketingRoutes } from './routes/ticketing.js';
 import { seedDemoEvents } from './seed-demo.js';
 import { BlockchainOutboxService, type ChainBroadcaster } from './services/chain.js';
+import { DepositFlows } from './services/deposit-flows.js';
+import { DepositService, type DepositChainMirror } from './services/deposits.js';
+import { EventClock } from './services/event-clock.js';
 import { EventService } from './services/events.js';
 import { createExpirySweeper } from './services/expiry-sweeper.js';
 import { NotificationService } from './services/notifications.js';
+import { ParticipantIdentityService } from './services/participant-identity.js';
 import { VenueSeatService } from './services/venue-seats.js';
 
 export interface ServerDeps {
@@ -40,6 +45,10 @@ export interface ServerDeps {
   outbox?: BlockchainOutboxService;
   lotteryRuns?: Map<string, LotteryRunMemory>;
   notifications?: NotificationService;
+  depositService?: DepositService;
+  /** Optional FairDropEscrow mirror for deposit/bond movements (no-op by default). */
+  chainMirror?: DepositChainMirror;
+  eventClock?: EventClock;
   now?: () => Date;
 }
 
@@ -64,14 +73,10 @@ export async function buildServer(deps: ServerDeps = {}): Promise<FastifyInstanc
   const lotteryRuns = deps.lotteryRuns ?? new Map<string, LotteryRunMemory>();
   const notifications = deps.notifications ?? new NotificationService();
   const demoSeeds = new Map<string, string>();
-  const expirySweeper = createExpirySweeper({
-    eventService,
-    allocationRepo,
-    fastPassService,
-    ticketingService,
-    venueSeatService,
-    notifications,
-  });
+  const realNow = deps.now ?? (() => new Date());
+  const eventClock = deps.eventClock ?? new EventClock(realNow);
+  const depositService =
+    deps.depositService ?? new DepositService({ chainMirror: deps.chainMirror, now: realNow });
 
   const identityAdapter =
     deps.identityAdapter ??
@@ -81,9 +86,36 @@ export async function buildServer(deps: ServerDeps = {}): Promise<FastifyInstanc
       evmRpcUrl: config.ME_EVM_RPC_URL,
       evmChainId: config.ME_EVM_CHAIN_ID,
       mode: config.ME_ID_MODE,
+      restUrl: config.ME_HUB_REST,
+      demoAliases: config.ME_ID_MODE === 'demo' ? parseDemoAliases(config.ME_ID_DEMO_ALIASES) : undefined,
       participantHmacSecret: config.PARTICIPANT_HMAC_SECRET,
       participantKeyVersion: config.PARTICIPANT_KEY_VERSION,
     });
+  const participantIdentity = new ParticipantIdentityService({
+    adapter: identityAdapter,
+    authStore,
+    participantHmacSecret: config.PARTICIPANT_HMAC_SECRET,
+  });
+
+  let depositFlows: DepositFlows | undefined;
+  const expirySweeper = createExpirySweeper({
+    eventService,
+    allocationRepo,
+    fastPassService,
+    ticketingService,
+    venueSeatService,
+    notifications,
+    depositFlows: () => depositFlows,
+  });
+  depositFlows = new DepositFlows({
+    depositService,
+    ticketingService,
+    eventService,
+    lotteryRuns,
+    eventClock,
+    notifications,
+    now: realNow,
+  });
 
   const app = Fastify({
     logger:
@@ -126,6 +158,7 @@ export async function buildServer(deps: ServerDeps = {}): Promise<FastifyInstanc
     store: authStore,
     config,
     adapter: identityAdapter,
+    identity: participantIdentity,
     now: deps.now,
   });
   registerEventRoutes(app, {
@@ -145,6 +178,8 @@ export async function buildServer(deps: ServerDeps = {}): Promise<FastifyInstanc
     authStore,
     notifications,
     config,
+    identity: participantIdentity,
+    depositFlows,
     now: deps.now,
   });
   registerLotteryRoutes(app, {
@@ -154,6 +189,9 @@ export async function buildServer(deps: ServerDeps = {}): Promise<FastifyInstanc
     authStore,
     config,
     demoSeeds,
+    identity: participantIdentity,
+    depositService,
+    depositFlows,
     now: deps.now,
   });
   registerTicketingRoutes(app, {
@@ -163,6 +201,21 @@ export async function buildServer(deps: ServerDeps = {}): Promise<FastifyInstanc
     eventService,
     authStore,
     notifications,
+    config,
+    identity: participantIdentity,
+    allocationRepo,
+    lotteryRuns,
+    expirySweeper,
+    depositService,
+    depositFlows,
+    now: deps.now,
+  });
+  registerDepositRoutes(app, {
+    depositService,
+    depositFlows,
+    eventService,
+    eventClock,
+    authStore,
     config,
     now: deps.now,
   });
@@ -187,7 +240,7 @@ export async function buildServer(deps: ServerDeps = {}): Promise<FastifyInstanc
       });
       seedOrganizerId = organizer.id;
     }
-    seedDemoEvents({ eventService, lotteryRuns, organizerId: seedOrganizerId, demoSeeds });
+    seedDemoEvents({ eventService, lotteryRuns, organizerId: seedOrganizerId, demoSeeds, depositService });
 
     // PRD v2.1 §13.5: backend-run timeout jobs (payment deadline, qualification expiry, heartbeat grace)
     const sweepTimer = setInterval(() => {

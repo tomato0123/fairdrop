@@ -1,5 +1,6 @@
 'use client';
 
+import type { DepositSettings, EventDepositSummary, MyDepositsResponse } from '@fairdrop/shared';
 import Link from 'next/link';
 import { useParams } from 'next/navigation';
 import { useEffect, useState } from 'react';
@@ -9,10 +10,12 @@ import {
   type PendingOrderItem,
   type QueuePublicView,
 } from '@/components/PurchaseWizard';
+import { ErrorNotice, Loading, PageHeader, SignInPrompt } from '@/components/ui';
 import { apiFetch } from '@/lib/api';
+import { fetchDepositSummary, fetchMyDeposits, resolveDepositSettings } from '@/lib/deposits';
 import { formatEventDate } from '@/lib/ticket-summary';
 
-interface EventDetail {
+interface EventDetail extends Partial<DepositSettings> {
   id: string;
   title: string;
   venue: string;
@@ -36,13 +39,16 @@ export default function BuyTicketsPage() {
   const [queueView, setQueueView] = useState<QueuePublicView | null>(null);
   const [activeOrder, setActiveOrder] = useState<PendingOrderItem | null>(null);
   const [tickets, setTickets] = useState<IssuedTicketSummary[]>([]);
+  const [summary, setSummary] = useState<EventDepositSummary | null>(null);
+  const [wallet, setWallet] = useState<MyDepositsResponse | null>(null);
   const [demoTools, setDemoTools] = useState(false);
-  const [err, setErr] = useState('');
+  const [err, setErr] = useState<unknown>(null);
 
   async function refresh() {
     try {
       const detail = await apiFetch<EventDetail>(`/api/events/${eventId}`);
       setEv(detail);
+      fetchDepositSummary(eventId).then(setSummary);
       try {
         await apiFetch('/api/auth/me');
       } catch {
@@ -50,12 +56,14 @@ export default function BuyTicketsPage() {
         return;
       }
       setLoggedIn(true);
-      const [qs, ordersRes, ticketsRes] = await Promise.all([
+      const [qs, ordersRes, ticketsRes, w] = await Promise.all([
         apiFetch<{ publicView: QueuePublicView | null }>(`/api/events/${eventId}/queue/status`),
         apiFetch<{ items: PendingOrderItem[] }>('/api/orders'),
         apiFetch<{ items: TicketItem[] }>('/api/tickets'),
+        fetchMyDeposits(),
       ]);
       setQueueView(qs.publicView);
+      setWallet(w);
       setActiveOrder(
         ordersRes.items.find((o) => o.eventId === eventId && (o.status === 'PENDING' || o.status === 'FAILED')) ??
           null
@@ -66,7 +74,7 @@ export default function BuyTicketsPage() {
         )
       );
     } catch (e) {
-      setErr(e instanceof Error ? e.message : String(e));
+      setErr(e);
     }
   }
 
@@ -80,32 +88,34 @@ export default function BuyTicketsPage() {
   }, [eventId]);
 
   if (!ev) {
-    return <div className="text-sm text-zinc-400">{err || '載入中…'}</div>;
+    return err ? <ErrorNotice error={err} /> : <Loading />;
   }
 
   return (
-    <div className="mx-auto max-w-3xl space-y-5">
-      <div>
-        <Link href={`/events/${ev.id}`} className="text-xs text-zinc-400 hover:text-white">
-          ← 回活動頁
-        </Link>
-        <h1 className="mt-2 text-xl font-bold text-white">{ev.title}</h1>
-        <p className="mt-1 text-xs text-zinc-400">
-          {formatEventDate(ev.eventDate)} · {ev.venue}
-        </p>
-      </div>
+    <div className="mx-auto max-w-3xl space-y-8">
+      <PageHeader
+        back={{ href: `/events/${ev.id}`, label: '回活動頁' }}
+        title={ev.title}
+        lead={
+          <>
+            {formatEventDate(ev.eventDate)}
+            <span className="mx-2 text-rule" aria-hidden>
+              ｜
+            </span>
+            {ev.venue}
+          </>
+        }
+      />
 
       {ev.allocationMode === 'LUCKYDRAW' ? (
-        <div className="rounded-2xl border border-white/10 bg-[#12121c] p-6 text-sm text-zinc-300">
-          此活動採抽籤分配，請回活動頁報名抽籤。
-        </div>
-      ) : loggedIn === false ? (
-        <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-violet-500/30 bg-violet-500/10 p-6 text-sm text-violet-100">
-          <span>購票前請先登入（連接錢包並驗證 ME ID）。</span>
-          <Link href="/my/profile" className="rounded-lg bg-violet-600 px-4 py-2 font-medium text-white hover:bg-violet-500">
-            前往登入 →
+        <div className="sheet flex flex-wrap items-center justify-between gap-4 p-6">
+          <p>這場活動用公開抽籤分配，請回活動頁報名抽籤。</p>
+          <Link href={`/events/${ev.id}`} className="btn btn-primary">
+            回活動頁報名
           </Link>
         </div>
+      ) : loggedIn === false ? (
+        <SignInPrompt what="購票" />
       ) : loggedIn ? (
         <PurchaseWizard
           eventId={ev.id}
@@ -116,10 +126,12 @@ export default function BuyTicketsPage() {
           activeOrder={activeOrder}
           issuedTickets={tickets}
           demoTools={demoTools}
+          depositSettings={resolveDepositSettings(ev, summary)}
+          wallet={wallet}
           onStateChanged={refresh}
         />
       ) : (
-        <div className="text-sm text-zinc-400">載入中…</div>
+        <Loading />
       )}
     </div>
   );

@@ -1,6 +1,11 @@
 import crypto from 'node:crypto';
 import type { PrismaClient } from '@prisma/client';
-import type { AuthNonceRecord, AuthSessionRecord, AuthStore } from './auth-store.js';
+import type {
+  AuthNonceRecord,
+  AuthSessionRecord,
+  AuthStore,
+  VerifiedIdentityRecord,
+} from './auth-store.js';
 
 export class PrismaAuthStore implements AuthStore {
   constructor(private readonly prisma: PrismaClient) {}
@@ -127,5 +132,33 @@ export class PrismaAuthStore implements AuthStore {
         source: 'API',
       },
     });
+  }
+
+  async saveVerifiedIdentity(userId: string, rec: VerifiedIdentityRecord): Promise<void> {
+    await this.prisma.identityVerification.create({
+      data: {
+        userId,
+        didReferenceHash: rec.didReferenceHash,
+        verificationStatus: 'ACTIVE',
+        kycLevel: rec.kycLevel ?? null,
+        checkedAt: new Date(rec.verifiedAtIso),
+        source: rec.isDemo ? 'DEMO' : rec.source,
+      },
+    });
+  }
+
+  async findVerifiedIdentity(userId: string): Promise<VerifiedIdentityRecord | null> {
+    const row = await this.prisma.identityVerification.findFirst({
+      where: { userId, verificationStatus: 'ACTIVE' },
+      orderBy: { checkedAt: 'desc' },
+    });
+    if (!row) return null;
+    return {
+      didReferenceHash: row.didReferenceHash,
+      source: row.source,
+      kycLevel: row.kycLevel ?? undefined,
+      isDemo: row.source === 'DEMO',
+      verifiedAtIso: row.checkedAt.toISOString(),
+    };
   }
 }

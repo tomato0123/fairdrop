@@ -69,7 +69,8 @@ export type LotteryRunStatus =
   | 'CANCELLED_INVALID_PARTICIPANT_ROOT';
 
 export type IdentityVerificationStatus = 'ACTIVE' | 'INACTIVE' | 'UNKNOWN';
-export type IdentitySource = 'ME_SDK' | 'DEMO';
+/** ME_REST: looked up directly on the ME Hub REST API (ME_ID_MODE=rest), no SDK. */
+export type IdentitySource = 'ME_SDK' | 'ME_REST' | 'DEMO';
 
 export type AttestationStatus = 'ISSUED' | 'CONSUMED' | 'REVOKED' | 'EXPIRED';
 

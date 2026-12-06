@@ -1,12 +1,26 @@
 'use client';
 
+import type { DepositRecord, DepositSettings, EventDepositSummary, NoShowPolicy, OrganizerBondRecord } from '@fairdrop/shared';
 import Link from 'next/link';
 import { useParams } from 'next/navigation';
 import { useEffect, useState } from 'react';
-import { StatusBadge } from '@/components/StatusBadge';
+import { StatusBadge, statusText } from '@/components/StatusBadge';
+import { Ball, ErrorNotice, Loading, Notice, PageHeader, Stamp, useNow } from '@/components/ui';
 import { apiFetch } from '@/lib/api';
+import {
+  BOND_STATUS,
+  NO_SHOW_POLICY_TEXT,
+  fetchDepositSummary,
+  formatRemaining,
+  hasBond,
+  hasDeposit,
+  mec,
+  resolveDepositSettings,
+} from '@/lib/deposits';
+import { describeCode } from '@/lib/errors';
+import { formatEventDate } from '@/lib/ticket-summary';
 
-interface EventDetail {
+interface EventDetail extends Partial<DepositSettings> {
   id: string;
   title: string;
   description: string;
@@ -57,15 +71,22 @@ interface LotteryRunState {
   status: string;
 }
 
-const CHECKIN_RESULT: Record<string, { text: string; ok: boolean }> = {
-  CHECKED_IN: { text: '驗票成功，可以入場', ok: true },
-  ALREADY_CHECKED_IN: { text: '此票已入場過，請勿重複放行', ok: false },
-  STALE_TRANSFERRED_TOKEN: { text: '此 QR Code 已因轉讓失效（舊票）', ok: false },
-  INVALID_SIGNATURE: { text: 'QR Code 簽章不正確，疑似偽造', ok: false },
-  WRONG_EVENT_SCANNER: { text: '這張票不是本場活動的票', ok: false },
-  TICKET_REVOKED: { text: '此票已被撤銷', ok: false },
-  TICKET_EXPIRED: { text: '此票已過期', ok: false },
-  TICKET_NOT_FOUND: { text: '查無此票', ok: false },
+interface SettleResult {
+  forfeitedCount: number;
+  forfeitedMec: string;
+  perAttendeeBonusMec: string;
+  policy: NoShowPolicy;
+}
+
+const CHECKIN_RESULT: Record<string, { title: string; detail?: string; ok: boolean }> = {
+  CHECKED_IN: { title: '驗票成功，可以入場', ok: true },
+  ALREADY_CHECKED_IN: { title: '這張票已經入場過', detail: '請不要重複放行。', ok: false },
+  STALE_TRANSFERRED_TOKEN: { title: '這是轉讓前的舊 QR Code', detail: '請新的票主出示自己的 QR Code。', ok: false },
+  INVALID_SIGNATURE: { title: 'QR Code 簽章不正確', detail: '疑似偽造，不能入場。', ok: false },
+  WRONG_EVENT_SCANNER: { title: '這不是本場活動的票', ok: false },
+  TICKET_REVOKED: { title: '這張票已撤銷', ok: false },
+  TICKET_EXPIRED: { title: '這張票已過期', ok: false },
+  TICKET_NOT_FOUND: { title: '查無此票', ok: false },
 };
 
 const SEED_STORAGE_PREFIX = 'fairdrop:lottery-seed:';
@@ -91,28 +112,31 @@ const ALLOWED_TRANSITIONS: Record<string, string[]> = {
   CANCELLED: [],
 };
 
-const STATUS_LABELS: Record<string, string> = {
-  PUBLISHED: '發布 (PUBLISHED)',
-  UPCOMING: '即將開始 (UPCOMING)',
-  REGISTRATION_OPEN: '開放抽籤報名 (REGISTRATION_OPEN)',
-  SALES_OPEN: '開放售票 (SALES_OPEN)',
-  REGISTRATION_CLOSED: '截止報名 (REGISTRATION_CLOSED)',
-  DRAWING: '進入抽籤 (DRAWING)',
-  RESULT_PUBLISHED: '公布結果 (RESULT_PUBLISHED)',
-  PAYMENT_OPEN: '開放中獎付款 (PAYMENT_OPEN)',
-  SOLD_OUT: '標記售罄 (SOLD_OUT)',
-  COMPLETED: '活動結束 (COMPLETED)',
-  CANCELLED: '取消活動 (CANCELLED)',
+const TRANSITION_LABELS: Record<string, string> = {
+  PUBLISHED: '發布',
+  UPCOMING: '標為即將開始',
+  REGISTRATION_OPEN: '開放抽籤報名',
+  SALES_OPEN: '開放售票',
+  REGISTRATION_CLOSED: '截止報名',
+  DRAWING: '進入開獎',
+  RESULT_PUBLISHED: '公布結果',
+  PAYMENT_OPEN: '開放中籤者付款',
+  SOLD_OUT: '標為售完',
+  COMPLETED: '活動結束',
+  CANCELLED: '取消活動',
 };
 
 export default function OrganizerEventManagePage() {
   const params = useParams<{ id: string }>();
   const eventId = params.id;
+  const now = useNow(1000);
 
   const [ev, setEv] = useState<EventDetail | null>(null);
   const [stats, setStats] = useState<EventStats | null>(null);
   const [lottery, setLottery] = useState<LotteryRunState | null>(null);
+  const [summary, setSummary] = useState<EventDepositSummary | null>(null);
   const [currentUserId, setCurrentUserId] = useState<string | null>(null);
+  const [demoMode, setDemoMode] = useState(false);
 
   const [secretSeed, setSecretSeed] = useState('');
   const [winnerQuota, setWinnerQuota] = useState(10);
@@ -121,16 +145,18 @@ export default function OrganizerEventManagePage() {
   const [revealSeed, setRevealSeed] = useState('');
 
   const [qrInput, setQrInput] = useState('');
-  const [checkIn, setCheckIn] = useState<{ text: string; ok: boolean } | null>(null);
+  const [checkIn, setCheckIn] = useState<{ title: string; detail?: string; ok: boolean; deposit?: DepositRecord } | null>(null);
+  const [settleResult, setSettleResult] = useState<SettleResult | null>(null);
   const [msg, setMsg] = useState('');
-  const [err, setErr] = useState('');
-  const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState<unknown>(null);
+  const [loadErr, setLoadErr] = useState<unknown>(null);
+  const [busy, setBusy] = useState('');
 
   async function refresh() {
     try {
       const [evData, statsData, meData] = await Promise.all([
         apiFetch<EventDetail>(`/api/events/${eventId}`),
-        apiFetch<EventStats>(`/api/events/${eventId}/statistics`),
+        apiFetch<EventStats>(`/api/events/${eventId}/statistics`).catch(() => null),
         apiFetch<{ user?: { id: string } }>('/api/auth/me').catch(() => ({ user: undefined })),
       ]);
       setEv(evData);
@@ -138,6 +164,7 @@ export default function OrganizerEventManagePage() {
       setCurrentUserId(meData.user?.id ?? null);
       const lotteryQ = evData.ticketTypes[0]?.lotteryQuota ?? 10;
       setWinnerQuota(lotteryQ > 0 ? lotteryQ : 1);
+      fetchDepositSummary(eventId).then(setSummary);
 
       try {
         const lot = await apiFetch<LotteryRunState>(`/api/events/${eventId}/lottery`);
@@ -146,56 +173,55 @@ export default function OrganizerEventManagePage() {
         setLottery(null);
       }
     } catch (e) {
-      setErr(e instanceof Error ? e.message : String(e));
+      setLoadErr(e);
     }
   }
 
   useEffect(() => {
     refresh();
+    apiFetch<{ meIdMode?: string }>('/api/blockchain/network-status')
+      .then((n) => setDemoMode(n.meIdMode === 'demo'))
+      .catch(() => setDemoMode(false));
     // Secret seed never leaves this browser until reveal: generate a fresh one, or restore the one saved at init.
     const saved = window.localStorage.getItem(SEED_STORAGE_PREFIX + eventId);
     setSecretSeed(generateSecretSeed());
     setRevealSeed(saved ?? '');
   }, [eventId]);
 
-  async function loadDemoSeed() {
-    setErr('');
-    try {
-      const res = await apiFetch<{ secretSeed: string }>(`/api/events/${eventId}/lottery/demo-seed`);
-      setRevealSeed(res.secretSeed);
-      setMsg('已載入示範活動預先承諾的 Secret Seed（僅 Demo 模式提供）。');
-    } catch (e) {
-      setErr(e instanceof Error ? e.message : String(e));
-    }
-  }
-
   const isOrganizer = Boolean(currentUserId && ev && currentUserId === ev.organizerId);
 
-  async function handleStatusTransition(status: string) {
-    setBusy(true);
-    setErr('');
+  async function act(label: string, fn: () => Promise<string | void>) {
+    setBusy(label);
+    setErr(null);
     setMsg('');
     try {
-      await apiFetch(`/api/events/${eventId}/status`, {
-        method: 'POST',
-        body: JSON.stringify({ status }),
-      });
-      setMsg(`活動狀態已更新為 ${status}，並已寫入稽核紀錄。`);
+      const m = await fn();
+      if (m) setMsg(m);
       await refresh();
     } catch (e) {
-      setErr(e instanceof Error ? e.message : String(e));
+      setErr(e);
     } finally {
-      setBusy(false);
+      setBusy('');
     }
   }
 
-  async function handleInitLottery(e: React.FormEvent) {
+  const loadDemoSeed = () =>
+    act('seed', async () => {
+      const res = await apiFetch<{ secretSeed: string }>(`/api/events/${eventId}/lottery/demo-seed`);
+      setRevealSeed(res.secretSeed);
+      return '已載入示範活動預先封存的秘密值（只有示範模式提供）。';
+    });
+
+  const handleStatusTransition = (status: string) =>
+    act('status', async () => {
+      await apiFetch(`/api/events/${eventId}/status`, { method: 'POST', body: JSON.stringify({ status }) });
+      return `活動狀態已改為「${statusText(status)}」，並寫入稽核紀錄。`;
+    });
+
+  const handleInitLottery = (e: React.FormEvent) => {
     e.preventDefault();
-    setBusy(true);
-    setErr('');
-    setMsg('');
-    try {
-      const res = await apiFetch<{ seedCommitment: string }>(`/api/events/${eventId}/lottery/init`, {
+    return act('init', async () => {
+      const res = await apiFetch<{ seedCommitment: string; bond?: OrganizerBondRecord }>(`/api/events/${eventId}/lottery/init`, {
         method: 'POST',
         body: JSON.stringify({
           secretSeed,
@@ -206,385 +232,522 @@ export default function OrganizerEventManagePage() {
       });
       window.localStorage.setItem(SEED_STORAGE_PREFIX + eventId, secretSeed);
       setRevealSeed(secretSeed);
-      setMsg(`已建立 Seed Commitment：${res.seedCommitment.slice(0, 22)}... Secret Seed 已存在本瀏覽器，請另外備份以便開獎時揭露。`);
-      await refresh();
-    } catch (e) {
-      setErr(e instanceof Error ? e.message : String(e));
-    } finally {
-      setBusy(false);
-    }
-  }
+      return `已公布抽籤承諾${res.bond ? `，並鎖定 ${mec(res.bond.amountMec)} 保證金` : ''}。秘密值存在這個瀏覽器，請另外備份，開獎時要用。`;
+    });
+  };
 
-  async function handleLockParticipants() {
-    setBusy(true);
-    setErr('');
-    setMsg('');
-    try {
+  const handleLockParticipants = () =>
+    act('lock', async () => {
       const res = await apiFetch<{ participantMerkleRoot: string; participantsCount: number }>(
         `/api/events/${eventId}/lottery/lock`,
         { method: 'POST', body: JSON.stringify({}) }
       );
-      setMsg(`已鎖定 ${res.participantsCount} 位參與者名單，Merkle Root：${res.participantMerkleRoot.slice(0, 22)}...`);
-      await refresh();
-    } catch (e) {
-      setErr(e instanceof Error ? e.message : String(e));
-    } finally {
-      setBusy(false);
-    }
-  }
+      return `已鎖定 ${res.participantsCount} 位報名者的名單，之後不能再加人或刪人。`;
+    });
 
-  async function handleExecuteLottery() {
-    setBusy(true);
-    setErr('');
-    setMsg('');
-    try {
-      const res = await apiFetch<{ status: string; winnerCount: number; resultMerkleRoot: string }>(
+  const handleExecuteLottery = () =>
+    act('execute', async () => {
+      const res = await apiFetch<{ status: string; winnerCount: number; resultMerkleRoot: string; refundedCount?: number }>(
         `/api/events/${eventId}/lottery/execute`,
-        {
-          method: 'POST',
-          body: JSON.stringify({
-            revealedSeed: revealSeed,
-            useSignedTestBeacon: true,
-          }),
-        }
+        { method: 'POST', body: JSON.stringify({ revealedSeed: revealSeed, useSignedTestBeacon: true }) }
       );
-      setMsg(
-        res.status === 'COMPLETED'
-          ? `公平抽籤已執行（中籤數：${res.winnerCount}），結果已不可修改。`
-          : `揭露的 Secret Seed 與先前公開的 Commitment 不符，本次抽籤已依規則作廢（${res.status}）。`
-      );
-      await refresh();
-    } catch (e) {
-      setErr(e instanceof Error ? e.message : String(e));
-    } finally {
-      setBusy(false);
-    }
-  }
+      return res.status === 'COMPLETED'
+        ? `開獎完成，${res.winnerCount} 人中籤。${typeof res.refundedCount === 'number' ? `沒中籤的 ${res.refundedCount} 人押金已退回。` : ''}結果已不能修改。`
+        : `揭露的秘密值和先前公布的承諾不符，這次抽籤依規則作廢（${res.status}）。`;
+    });
+
+  const handleCancelMissingReveal = () =>
+    act('cancel-reveal', async () => {
+      await apiFetch(`/api/events/${eventId}/lottery/cancel-missing-reveal`, { method: 'POST', body: JSON.stringify({}) });
+      return '已取消逾時未開獎的抽籤：所有押金退回，保證金平分給報名者。';
+    });
+
+  const handleSettleNoShows = () =>
+    act('settle', async () => {
+      const res = await apiFetch<SettleResult>(`/api/events/${eventId}/settle-no-shows`, { method: 'POST', body: JSON.stringify({}) });
+      setSettleResult(res);
+      return `結算完成：${res.forfeitedCount} 人沒到場，沒收 ${mec(res.forfeitedMec)}。`;
+    });
+
+  const timeTravel = (to: 'AFTER_REVEAL_DEADLINE' | 'AFTER_EVENT') =>
+    act(`tt-${to}`, async () => {
+      await apiFetch('/api/demo/time-travel', { method: 'POST', body: JSON.stringify({ eventId, to }) });
+      return to === 'AFTER_REVEAL_DEADLINE' ? '已快轉到開獎期限之後（示範）。' : '已快轉到活動結束之後（示範）。';
+    });
 
   async function handleCheckIn() {
     setCheckIn(null);
     try {
       const qr = JSON.parse(qrInput);
-      const res = await apiFetch<{ ok: boolean; result: string }>('/api/check-in/verify', {
+      const res = await apiFetch<{ ok: boolean; result: string; deposit?: DepositRecord }>('/api/check-in/verify', {
         method: 'POST',
         body: JSON.stringify({ qr, scannerEventId: eventId, scannerId: 'organizer-web-gate' }),
       });
-      setCheckIn(CHECKIN_RESULT[res.result] ?? { text: `驗票未通過（${res.result}）`, ok: res.ok });
+      const known = CHECKIN_RESULT[res.result];
+      const coded = describeCode(res.result);
+      setCheckIn({
+        title: known?.title ?? coded?.title ?? `驗票沒有通過（${res.result}）`,
+        detail: known?.detail ?? coded?.detail,
+        ok: res.ok,
+        deposit: res.deposit,
+      });
       await refresh();
     } catch (e) {
-      setCheckIn({
-        text: e instanceof SyntaxError ? 'QR 內容格式不正確' : e instanceof Error ? e.message : String(e),
-        ok: false,
-      });
+      if (e instanceof SyntaxError) {
+        setCheckIn({ title: 'QR 內容格式不正確', detail: '請貼上「我的票券」複製的完整內容。', ok: false });
+        return;
+      }
+      const code = e && typeof e === 'object' && 'code' in e ? String((e as { code: string }).code) : '';
+      const coded = describeCode(code);
+      setCheckIn({ title: coded?.title ?? (e instanceof Error ? e.message : String(e)), detail: coded?.detail, ok: false });
     }
   }
 
   if (!ev) {
-    return (
-      <div className="rounded-2xl border border-white/10 bg-[#12121c] p-6 text-sm text-zinc-300">
-        {err ? `載入失敗：${err}` : '載入活動控制台...'}
-      </div>
-    );
+    return loadErr ? <ErrorNotice error={loadErr} /> : <Loading>正在載入活動…</Loading>;
   }
 
+  const settings = resolveDepositSettings(ev, summary);
+  const lotteryMode = ev.allocationMode !== 'FASTPASS';
+  const bond = summary?.bond;
+  const deadlineIso = bond?.revealDeadline ?? settings?.revealDeadline;
+  const deadlineMs = deadlineIso ? new Date(deadlineIso).getTime() : NaN;
+  const revealOverdue = Boolean(summary?.revealOverdue);
+  const lotteryDone = lottery?.status === 'COMPLETED' || lottery?.status === 'FAILED';
+  const lotteryCancelled = lottery?.status === 'CANCELLED_MISSING_REVEAL';
+  // Lottery steps: 0 = commit, 1 = lock, 2 = reveal, 3 = done
+  const lotteryStep = !lottery ? 0 : !lottery.locked ? 1 : lotteryDone || lotteryCancelled ? 3 : 2;
+
   return (
-    <div className="space-y-6">
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <div>
-          <div className="flex flex-wrap items-center gap-2">
-            <h1 className="text-2xl font-bold text-white">{ev.title} · 控制台</h1>
+    <div className="space-y-8">
+      <PageHeader
+        back={{ href: '/organizer/dashboard', label: '主辦方後台' }}
+        title={ev.title}
+        lead={
+          <span className="flex flex-wrap items-center gap-2">
             <StatusBadge status={ev.allocationMode} />
             <StatusBadge status={ev.status} />
-          </div>
-          <p className="mt-1 font-mono text-xs text-zinc-400">
-            Settings Hash：{ev.settingsHash}
-          </p>
-        </div>
-        <div className="flex flex-wrap items-center gap-2 text-xs">
-          <Link
-            href="/organizer/dashboard"
-            className="rounded-xl border border-white/15 px-3 py-2 text-zinc-200 hover:bg-white/10"
-          >
-            ← 返回後台列表
-          </Link>
-          <Link
-            href={`/events/${ev.id}`}
-            className="rounded-xl border border-white/15 px-3 py-2 text-zinc-200 hover:bg-white/10"
-          >
-            前往公開購票頁 →
-          </Link>
-          {(ev.allocationMode === 'HYBRID' || ev.allocationMode === 'LUCKYDRAW') && (
-            <Link
-              href={`/verify/lottery/${ev.id}`}
-              className="rounded-xl bg-emerald-600/80 px-3 py-2 font-medium text-white hover:bg-emerald-500"
-            >
-              抽籤驗證頁 →
+            <span>{formatEventDate(ev.eventDate)}</span>
+          </span>
+        }
+        actions={
+          <>
+            <Link href={`/events/${ev.id}`} className="btn btn-ghost btn-sm">
+              公開頁
             </Link>
-          )}
-        </div>
-      </div>
+            {lotteryMode && (
+              <Link href={`/verify/lottery/${ev.id}`} className="btn btn-ghost btn-sm">
+                開獎驗證頁
+              </Link>
+            )}
+          </>
+        }
+      />
 
       {!currentUserId && (
-        <div className="rounded-2xl border border-amber-500/30 bg-amber-500/10 p-4 text-xs text-amber-200">
-          目前尚未登入，請先至 <Link href="/my/profile" className="underline">我的帳戶</Link> 登入主辦方身分後再操作。
-        </div>
+        <Notice
+          tone="warn"
+          title="還沒有登入"
+          action={
+            <Link href="/my/profile" className="btn btn-secondary btn-sm">
+              前往登入
+            </Link>
+          }
+        >
+          請用這場活動的主辦方帳號登入後再操作。
+        </Notice>
       )}
-
       {currentUserId && !isOrganizer && (
-        <div className="rounded-2xl border border-amber-500/30 bg-amber-500/10 p-4 text-xs text-amber-200">
-          您目前登入的帳號（<span className="font-mono">{currentUserId}</span>）並非此活動建立者（
-          <span className="font-mono">{ev.organizerId}</span>）。狀態切換與抽籤操作僅限原主辦方帳號（示範活動請切換為「主辦方」示範帳號）。
-        </div>
+        <Notice tone="warn" title="這不是你建立的活動">
+          開獎、驗票與狀態切換只有原主辦方可以操作。示範活動請切換成 organizer 帳號。
+        </Notice>
       )}
 
       {msg && (
-        <div className="rounded-xl border border-emerald-500/30 bg-emerald-500/10 p-3 text-xs text-emerald-200">
+        <Notice tone="ok" testId="organizer-msg">
           {msg}
-        </div>
+        </Notice>
       )}
-      {err && (
-        <div className="rounded-xl border border-red-500/30 bg-red-500/10 p-3 text-xs text-red-200">
-          操作失敗：{err}
-        </div>
-      )}
+      {Boolean(err) && <ErrorNotice error={err} />}
 
-      {/* 即時售票與核銷統計 */}
       {stats && (
-        <div className="grid gap-3 sm:grid-cols-4">
-          <div className="rounded-2xl border border-white/10 bg-[#12121c] p-4">
-            <div className="text-xs text-zinc-400">訂單 / 已模擬付款</div>
-            <div className="mt-1 text-xl font-bold text-white">
-              {stats.ordersTotal} / <span className="text-emerald-300">{stats.paidOrders}</span>
-            </div>
-            <div className="mt-1 text-[11px] text-zinc-500">
-              待付款 {stats.pendingOrders} · 已退款 {stats.refundedOrders}
-            </div>
-          </div>
-          <div className="rounded-2xl border border-white/10 bg-[#12121c] p-4">
-            <div className="text-xs text-zinc-400">已核發票券 / 有效中</div>
-            <div className="mt-1 text-xl font-bold text-white">
-              {stats.ticketsIssued} / <span className="text-violet-300">{stats.validTickets}</span>
-            </div>
-            <div className="mt-1 text-[11px] text-zinc-500">總容量 {stats.totalCapacity} 張</div>
-          </div>
-          <div className="rounded-2xl border border-white/10 bg-[#12121c] p-4">
-            <div className="text-xs text-zinc-400">現場已核銷入場</div>
-            <div className="mt-1 text-xl font-bold text-blue-300">{stats.usedTickets} 張</div>
-            <div className="mt-1 text-[11px] text-zinc-500">已撤銷 {stats.revokedTickets} 張</div>
-          </div>
-          <div className="rounded-2xl border border-white/10 bg-[#12121c] p-4">
-            <div className="text-xs text-zinc-400">轉讓與逾時規則</div>
-            <div className="mt-1 text-xs font-semibold text-white">
-              {ev.allowTransfer ? `官方實名轉讓（上限 ${ev.maxTransfers} 次）` : '禁止轉讓'}
-            </div>
-            <div className="mt-1 text-[11px] text-zinc-500">逾時策略：{ev.timeoutPolicy}</div>
-          </div>
-        </div>
+        <dl className="sheet grid grid-cols-2 divide-rule-soft md:grid-cols-4 md:divide-x">
+          <Stat label="已付款訂單" value={stats.paidOrders} sub={`共 ${stats.ordersTotal} 筆，待付款 ${stats.pendingOrders}`} />
+          <Stat label="已發出的票" value={stats.ticketsIssued} sub={`容量 ${stats.totalCapacity} 張`} />
+          <Stat label="已入場" value={stats.usedTickets} sub={`有效未入場 ${stats.validTickets}`} />
+          <Stat label="轉讓規則" value={ev.allowTransfer ? `${ev.maxTransfers} 次` : '不可'} sub={settings?.resalePriceCap ? '不可高於票面價' : '價格不限'} />
+        </dl>
       )}
 
-      {/* 活動生命週期狀態切換 */}
-      <div className="rounded-2xl border border-white/10 bg-[#12121c] p-5 space-y-3">
-        <h2 className="text-sm font-semibold text-white">活動生命週期狀態控制（Status Transitions）</h2>
-        <p className="text-xs text-zinc-400">
-          系統會驗證目前狀態並寫入 Audit Logs。FastPass / Hybrid 售票需為 <code className="text-emerald-300">SALES_OPEN</code>，LuckyDraw 需為{' '}
-          <code className="text-violet-300">REGISTRATION_OPEN</code>。
+      {/* Bond & reveal deadline */}
+      {lotteryMode && settings && hasBond(settings) && (
+        <section className="stub grid overflow-hidden md:grid-cols-[1fr_18rem]" aria-labelledby="bond" data-testid="bond-panel">
+          <div className="space-y-3 p-5 sm:p-6">
+            <h2 id="bond" className="t-title text-xl">
+              保證金與開獎期限
+            </h2>
+            <p className="text-ink-soft">
+              公布抽籤承諾時鎖定 <strong className="text-ink">{mec(settings.organizerBondMec)}</strong>。在期限前開獎就退回；
+              逾時沒開獎，任何人都能取消抽籤，押金全退，保證金平分給報名者。
+            </p>
+            {bond ? (
+              <Stamp tone={BOND_STATUS[bond.status].tone} testId="bond-status">
+                {BOND_STATUS[bond.status].text}
+              </Stamp>
+            ) : (
+              <span className="tag">{lottery ? '保證金狀態讀取中' : '公布抽籤承諾後鎖定'}</span>
+            )}
+          </div>
+          <div className="perf perf-md-v flex flex-col justify-center gap-1 p-5 sm:p-6">
+            <div className="text-[0.85rem] text-ink-soft">最晚開獎時間</div>
+            <div className="font-semibold">{deadlineIso ? formatEventDate(deadlineIso) : '未設定'}</div>
+            {!lotteryDone && !lotteryCancelled && bond?.status !== 'RETURNED' && (
+              <div
+                className={`num text-[1.8rem] font-bold leading-tight ${revealOverdue ? 'text-stamp' : ''}`}
+                data-testid="reveal-countdown"
+                role="timer"
+              >
+                {revealOverdue ? '已超過期限' : Number.isFinite(deadlineMs) ? `剩 ${formatRemaining(deadlineMs - now)}` : ''}
+              </div>
+            )}
+          </div>
+        </section>
+      )}
+
+      {lotteryMode && revealOverdue && !lotteryCancelled && !lotteryDone && (
+        <Notice
+          tone="err"
+          title="已超過開獎期限，抽籤還沒開獎"
+          action={
+            <button
+              onClick={handleCancelMissingReveal}
+              disabled={Boolean(busy) || !currentUserId}
+              className="btn btn-danger"
+              data-testid="cancel-missing-reveal"
+            >
+              {busy === 'cancel-reveal' ? '處理中…' : '取消抽籤並發放保證金'}
+            </button>
+          }
+        >
+          依規則，任何登入者都可以取消這場抽籤：所有押金退回，主辦方保證金平分給報名者。
+        </Notice>
+      )}
+
+      {/* Lottery steps */}
+      {lotteryMode && (
+        <section className="sheet space-y-5 p-5 sm:p-7" aria-labelledby="draw">
+          <div className="flex flex-wrap items-baseline justify-between gap-2">
+            <h2 id="draw" className="t-title text-xl">
+              公開抽籤
+            </h2>
+            {lottery && <StatusBadge status={lottery.status} />}
+          </div>
+
+          <ol className="space-y-5">
+            <DrawStep n={1} state={stepState(0, lotteryStep)} title="公布抽籤承諾" body="先封存一個秘密值，只公開它的雜湊。之後不能換。">
+              {!lottery ? (
+                <form onSubmit={handleInitLottery} className="space-y-4">
+                  <div>
+                    <label className="field-label" htmlFor="seed">
+                      秘密值（已隨機產生，開獎前不會公開）
+                    </label>
+                    <div className="flex gap-2">
+                      <input id="seed" required minLength={16} value={secretSeed} onChange={(e) => setSecretSeed(e.target.value)} className="field hash !text-ink" />
+                      <button type="button" onClick={() => setSecretSeed(generateSecretSeed())} className="btn btn-ghost shrink-0">
+                        重新產生
+                      </button>
+                    </div>
+                  </div>
+                  <div className="grid grid-cols-2 gap-4 sm:grid-cols-3">
+                    <div>
+                      <label className="field-label" htmlFor="wq">
+                        正取名額
+                      </label>
+                      <input id="wq" type="number" min={1} value={winnerQuota} onChange={(e) => setWinnerQuota(Number(e.target.value))} className="field" />
+                    </div>
+                    <div>
+                      <label className="field-label" htmlFor="wl">
+                        候補名額
+                      </label>
+                      <input id="wl" type="number" min={0} value={waitlistQuota} onChange={(e) => setWaitlistQuota(Number(e.target.value))} className="field" />
+                    </div>
+                    <div className="col-span-2 sm:col-span-1">
+                      <label className="field-label" htmlFor="round">
+                        drand 回合
+                      </label>
+                      <input id="round" type="number" min={1} value={beaconRound} onChange={(e) => setBeaconRound(Number(e.target.value))} className="field num" />
+                    </div>
+                  </div>
+                  {settings && hasBond(settings) && (
+                    <p className="text-[0.9rem] text-ink-soft">公布時會鎖定 {mec(settings.organizerBondMec)} 保證金（Demo 模擬）。</p>
+                  )}
+                  <button type="submit" disabled={Boolean(busy) || !isOrganizer} className="btn btn-primary" data-testid="lottery-init">
+                    {busy === 'init' ? '公布中…' : '公布抽籤承諾'}
+                  </button>
+                </form>
+              ) : (
+                <div className="text-[0.9rem]">
+                  <span className="text-ink-soft">承諾雜湊 </span>
+                  <span className="hash">{lottery.seedCommitment}</span>
+                </div>
+              )}
+            </DrawStep>
+
+            <DrawStep
+              n={2}
+              state={stepState(1, lotteryStep)}
+              title="鎖定報名名單"
+              body={lottery ? `目前 ${lottery.participantsCount} 人報名。鎖定後名單的 Merkle Root 會公開，任何人都能查自己在不在名單裡。` : '公布承諾後才能鎖定。'}
+            >
+              {lottery?.participantMerkleRoot ? (
+                <div className="text-[0.9rem]">
+                  <span className="text-ink-soft">名單 Root </span>
+                  <span className="hash">{lottery.participantMerkleRoot}</span>
+                </div>
+              ) : (
+                <button
+                  disabled={Boolean(busy) || !lottery || lottery.locked || !isOrganizer}
+                  onClick={handleLockParticipants}
+                  className={`btn ${lotteryStep === 1 ? 'btn-primary' : 'btn-ghost'}`}
+                  data-testid="lottery-lock"
+                >
+                  {busy === 'lock' ? '鎖定中…' : '鎖定名單'}
+                </button>
+              )}
+            </DrawStep>
+
+            <DrawStep
+              n={3}
+              state={stepState(2, lotteryStep)}
+              title="揭露秘密值並開獎"
+              body={`正取 ${lottery?.winnerQuota ?? winnerQuota} 人、候補 ${lottery?.waitlistQuota ?? waitlistQuota} 人。秘密值和公開的 drand 亂數混合後決定結果。`}
+            >
+              {lotteryDone ? (
+                <Stamp tone={lottery?.status === 'COMPLETED' ? 'green' : 'red'} testId="lottery-done-stamp">
+                  {lottery?.status === 'COMPLETED' ? '已開獎' : '開獎作廢'}
+                </Stamp>
+              ) : lotteryCancelled ? (
+                <Stamp>逾時取消</Stamp>
+              ) : (
+                <div className="space-y-3">
+                  <div>
+                    <label className="field-label flex flex-wrap items-center justify-between gap-2" htmlFor="reveal">
+                      <span>原本的秘密值</span>
+                      {!revealSeed && (
+                        <button type="button" onClick={loadDemoSeed} className="link text-[0.875rem] font-normal" data-testid="lottery-load-demo-seed">
+                          載入示範秘密值
+                        </button>
+                      )}
+                    </label>
+                    <input
+                      id="reveal"
+                      value={revealSeed}
+                      placeholder="公布承諾時產生的秘密值"
+                      onChange={(e) => setRevealSeed(e.target.value)}
+                      className="field hash !text-ink"
+                      data-testid="lottery-reveal-seed"
+                    />
+                  </div>
+                  <button
+                    disabled={Boolean(busy) || !isOrganizer || !revealSeed || !lottery?.locked || revealOverdue}
+                    onClick={handleExecuteLottery}
+                    className={`btn ${lotteryStep === 2 ? 'btn-primary' : 'btn-ghost'}`}
+                    data-testid="lottery-execute"
+                  >
+                    {busy === 'execute' ? '開獎中…' : '開獎'}
+                  </button>
+                </div>
+              )}
+            </DrawStep>
+          </ol>
+        </section>
+      )}
+
+      {/* Check-in */}
+      {isOrganizer && (
+        <section className="sheet space-y-4 p-5 sm:p-7" aria-labelledby="gate">
+          <h2 id="gate" className="t-title text-xl">
+            現場驗票
+          </h2>
+          <p className="prose-w text-ink-soft">
+            正式環境由入口掃描器讀取 QR Code。示範時，在「我的票券」複製 QR 內容貼到這裡。每張票只能入場一次；轉讓前的舊碼和過期的 QR Code 都會被拒絕。
+          </p>
+          <label className="field-label" htmlFor="qr-in">
+            QR 內容
+          </label>
+          <textarea
+            id="qr-in"
+            rows={3}
+            placeholder='{"ticketId": …}'
+            value={qrInput}
+            onChange={(e) => setQrInput(e.target.value)}
+            className="field hash !text-ink"
+            data-testid="checkin-input"
+          />
+          <div className="flex flex-wrap items-center gap-4">
+            <button disabled={!qrInput.trim()} onClick={handleCheckIn} className="btn btn-primary" data-testid="checkin-submit">
+              驗票
+            </button>
+            {qrInput && (
+              <button onClick={() => { setQrInput(''); setCheckIn(null); }} className="link-quiet">
+                清除
+              </button>
+            )}
+          </div>
+          {checkIn && (
+            <div
+              className={`flex flex-wrap items-center gap-4 rounded-xl p-4 ${checkIn.ok ? 'bg-refund-soft' : 'bg-stamp-soft'}`}
+              role="status"
+              data-testid="checkin-result"
+              data-ok={checkIn.ok}
+            >
+              <Stamp tone={checkIn.ok ? 'green' : 'red'} large>
+                {checkIn.ok ? '已核銷' : '不能入場'}
+              </Stamp>
+              <div>
+                <div className="font-semibold">{checkIn.title}</div>
+                {checkIn.detail && <div className="text-[0.925rem] text-ink-soft">{checkIn.detail}</div>}
+                {checkIn.deposit && checkIn.deposit.status === 'REFUNDED' && (
+                  <div className="text-[0.925rem] text-refund">押金 {mec(checkIn.deposit.amountMec)} 已退回給票主。</div>
+                )}
+              </div>
+            </div>
+          )}
+        </section>
+      )}
+
+      {/* Deposit settlement */}
+      {settings && hasDeposit(settings) && (
+        <section className="sheet space-y-5 p-5 sm:p-7" aria-labelledby="settle" data-testid="deposit-panel">
+          <div className="flex flex-wrap items-baseline justify-between gap-2">
+            <h2 id="settle" className="t-title text-xl">
+              押金
+            </h2>
+            <span className="tag" data-tone="warn">
+              Demo 模擬押金
+            </span>
+          </div>
+          {summary && (
+            <dl className="grid grid-cols-3 gap-4">
+              <Stat label="鎖定中" value={summary.lockedCount} sub={mec(summary.lockedMec)} plain />
+              <Stat label="已退回" value={summary.refundedCount} plain />
+              <Stat label="已沒收" value={summary.forfeitedCount} sub={mec(summary.forfeitedMec)} plain />
+            </dl>
+          )}
+          <p className="prose-w text-ink-soft">
+            活動結束後，把還沒入場的票的押金沒收，{NO_SHOW_POLICY_TEXT[settings.noShowPolicy]}。活動結束 24 小時後任何人都能執行。
+          </p>
+          {summary?.noShowSettled || settleResult ? (
+            <div className="flex flex-wrap items-center gap-4" data-testid="settle-result">
+              <Stamp tone="ink">已結算</Stamp>
+              {settleResult && (
+                <span>
+                  {settleResult.forfeitedCount} 人沒到場，沒收 {mec(settleResult.forfeitedMec)}
+                  {Number(settleResult.perAttendeeBonusMec) > 0 && `，每位到場者分到 ${mec(settleResult.perAttendeeBonusMec)}`}。
+                </span>
+              )}
+            </div>
+          ) : (
+            <button onClick={handleSettleNoShows} disabled={Boolean(busy) || !currentUserId} className="btn btn-secondary" data-testid="settle-no-shows">
+              {busy === 'settle' ? '結算中…' : '結算未出席'}
+            </button>
+          )}
+        </section>
+      )}
+
+      {/* Status transitions */}
+      <section className="sheet space-y-4 p-5 sm:p-7" aria-labelledby="lifecycle">
+        <h2 id="lifecycle" className="t-title text-xl">
+          活動狀態
+        </h2>
+        <p className="text-ink-soft">
+          目前是「{statusText(ev.status)}」。售票需要「售票中」，公開抽籤報名需要「抽籤報名中」。每次切換都會寫入稽核紀錄。
         </p>
         <div className="flex flex-wrap gap-2">
           {(ALLOWED_TRANSITIONS[ev.status] ?? []).length === 0 ? (
-            <span className="text-xs text-zinc-500">目前狀態（{ev.status}）已無後續可切換狀態。</span>
+            <span className="text-ink-soft">這個狀態之後沒有可以切換的狀態。</span>
           ) : (
             (ALLOWED_TRANSITIONS[ev.status] ?? []).map((nextStatus) => (
               <button
                 key={nextStatus}
-                disabled={busy || !isOrganizer}
-                onClick={() => handleStatusTransition(nextStatus)}
-                className="rounded-xl border border-white/15 bg-black/30 px-3 py-2 text-xs text-zinc-200 hover:bg-white/10 disabled:opacity-40"
+                disabled={Boolean(busy) || !isOrganizer}
+                onClick={() => {
+                  if (nextStatus === 'CANCELLED' && !window.confirm('確定要取消這場活動嗎？取消後無法復原。')) return;
+                  handleStatusTransition(nextStatus);
+                }}
+                className={`btn btn-sm ${nextStatus === 'CANCELLED' ? 'btn-danger' : 'btn-ghost'}`}
+                data-testid={`status-${nextStatus}`}
               >
-                {STATUS_LABELS[nextStatus] ?? nextStatus}
+                {TRANSITION_LABELS[nextStatus] ?? nextStatus}
               </button>
             ))
           )}
         </div>
-      </div>
+        <p className="text-[0.85rem] text-ink-soft">
+          規則指紋 <span className="hash">{ev.settingsHash}</span>
+        </p>
+      </section>
 
-      {/* 現場驗票 */}
-      {isOrganizer && (
-        <div className="rounded-2xl border border-white/10 bg-[#12121c] p-5 space-y-3">
-          <h2 className="text-sm font-semibold text-white">現場驗票</h2>
-          <p className="text-xs text-zinc-400">
-            正式環境由入口掃描器讀取觀眾的 QR Code；示範時可在「我的票券」複製 QR 內容貼到這裡。同一張票只能入場一次，轉讓後的舊碼會被拒絕。
-          </p>
-          <textarea
-            rows={3}
-            placeholder='貼上 QR 內容（{"ticketId":...}）'
-            value={qrInput}
-            onChange={(e) => setQrInput(e.target.value)}
-            className="w-full rounded-xl border border-white/15 bg-black/30 px-3 py-2 font-mono text-xs text-white"
-          />
-          <div className="flex flex-wrap items-center gap-3">
-            <button
-              disabled={!qrInput.trim()}
-              onClick={handleCheckIn}
-              className="rounded-xl bg-emerald-600 px-4 py-2 text-xs font-medium text-white hover:bg-emerald-500 disabled:opacity-40"
-            >
-              驗票
-            </button>
-            {checkIn && (
-              <span
-                className={`rounded-lg border px-3 py-1.5 text-xs font-medium ${
-                  checkIn.ok
-                    ? 'border-emerald-500/40 bg-emerald-500/15 text-emerald-200'
-                    : 'border-rose-500/40 bg-rose-500/15 text-rose-200'
-                }`}
-              >
-                {checkIn.text}
-              </span>
+      {/* Demo-only time travel */}
+      {demoMode && isOrganizer && (
+        <section className="rounded-[var(--radius-stub)] border-2 border-dashed border-ball p-5 sm:p-6" aria-labelledby="tt" data-testid="time-travel-panel">
+          <h2 id="tt" className="font-semibold">
+            Demo 時間快轉
+          </h2>
+          <p className="mt-1 text-[0.925rem] text-ink-soft">只在示範模式出現，一般使用者看不到。用來展示逾時沒開獎與活動結束後的押金結算。</p>
+          <div className="mt-3 flex flex-wrap gap-2">
+            {lotteryMode && (
+              <button onClick={() => timeTravel('AFTER_REVEAL_DEADLINE')} disabled={Boolean(busy)} className="btn btn-ghost btn-sm" data-testid="time-travel-reveal">
+                快轉到開獎期限之後
+              </button>
             )}
+            <button onClick={() => timeTravel('AFTER_EVENT')} disabled={Boolean(busy)} className="btn btn-ghost btn-sm" data-testid="time-travel-event">
+              快轉到活動結束之後
+            </button>
           </div>
-        </div>
+        </section>
       )}
+    </div>
+  );
+}
 
-      {/* LuckyDraw Commit-Reveal 抽籤控制台 */}
-      {(ev.allocationMode === 'HYBRID' || ev.allocationMode === 'LUCKYDRAW') && (
-        <div className="rounded-2xl border border-white/10 bg-[#12121c] p-5 space-y-5">
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <div>
-              <h2 className="text-sm font-semibold text-white">
-                Commit-Reveal + drand 公平抽籤控制台
-              </h2>
-              <p className="text-xs text-zinc-400">
-                步驟：1. 發布 Seed Commitment → 2. 參與者報名 → 3. 鎖定名單計算 Merkle Root → 4. 揭露 Seed 並驗證 BLS12-381 信標執行抽籤
-              </p>
-            </div>
-            {lottery && <StatusBadge status={lottery.status} />}
-          </div>
+function stepState(index: number, current: number): 'done' | 'current' | 'todo' {
+  return index < current ? 'done' : index === current ? 'current' : 'todo';
+}
 
-          {!lottery ? (
-            <form onSubmit={handleInitLottery} className="space-y-3 rounded-xl border border-white/10 bg-black/30 p-4 text-xs">
-              <div className="font-semibold text-violet-300">步驟 1：初始化抽籤並公開 Seed Commitment</div>
-              <div className="grid gap-3 sm:grid-cols-4">
-                <div className="sm:col-span-2">
-                  <label className="mb-1 block text-zinc-400">Secret Seed（已自動隨機產生，開獎前不會公開）</label>
-                  <div className="flex gap-2">
-                    <input
-                      required
-                      minLength={16}
-                      value={secretSeed}
-                      onChange={(e) => setSecretSeed(e.target.value)}
-                      className="w-full rounded-lg border border-white/15 bg-black/40 px-3 py-2 font-mono text-white"
-                    />
-                    <button
-                      type="button"
-                      onClick={() => setSecretSeed(generateSecretSeed())}
-                      className="shrink-0 rounded-lg border border-white/15 px-2.5 text-zinc-300 hover:bg-white/10"
-                    >
-                      重新產生
-                    </button>
-                  </div>
-                </div>
-                <div>
-                  <label className="mb-1 block text-zinc-400">正取名額</label>
-                  <input
-                    type="number"
-                    min={1}
-                    value={winnerQuota}
-                    onChange={(e) => setWinnerQuota(Number(e.target.value))}
-                    className="w-full rounded-lg border border-white/15 bg-black/40 px-3 py-2 text-white"
-                  />
-                </div>
-                <div>
-                  <label className="mb-1 block text-zinc-400">候補名額</label>
-                  <input
-                    type="number"
-                    min={0}
-                    value={waitlistQuota}
-                    onChange={(e) => setWaitlistQuota(Number(e.target.value))}
-                    className="w-full rounded-lg border border-white/15 bg-black/40 px-3 py-2 text-white"
-                  />
-                </div>
-              </div>
-              <div className="flex flex-wrap items-center justify-between gap-3">
-                <div className="flex items-center gap-2">
-                  <span className="text-zinc-400">預期 drand Round：</span>
-                  <input
-                    type="number"
-                    min={1}
-                    value={beaconRound}
-                    onChange={(e) => setBeaconRound(Number(e.target.value))}
-                    className="w-32 rounded-lg border border-white/15 bg-black/40 px-2.5 py-1.5 font-mono text-white"
-                  />
-                </div>
-                <button
-                  type="submit"
-                  disabled={busy || !isOrganizer}
-                  className="rounded-xl bg-violet-600 px-4 py-2 font-medium text-white hover:bg-violet-500 disabled:opacity-50"
-                >
-                  初始化 Seed Commitment
-                </button>
-              </div>
-            </form>
-          ) : (
-            <div className="space-y-4 text-xs">
-              <div className="grid gap-3 rounded-xl border border-white/10 bg-black/30 p-4 sm:grid-cols-2">
-                <div>
-                  <div className="text-zinc-400">Seed Commitment (SHA-256)</div>
-                  <div className="mt-1 break-all font-mono text-[11px] text-zinc-200">{lottery.seedCommitment}</div>
-                </div>
-                <div>
-                  <div className="text-zinc-400">已報名人數 / 正取 / 候補 / drand Round</div>
-                  <div className="mt-1 font-semibold text-white">
-                    {lottery.participantsCount} 人報名 · 正取 {lottery.winnerQuota} · 候補 {lottery.waitlistQuota} · Round #{lottery.expectedBeaconRound}
-                  </div>
-                </div>
-                {lottery.participantMerkleRoot && (
-                  <div className="sm:col-span-2">
-                    <div className="text-zinc-400">參與名單 Merkle Root（已鎖定）</div>
-                    <div className="mt-1 break-all font-mono text-[11px] text-emerald-300">
-                      {lottery.participantMerkleRoot}
-                    </div>
-                  </div>
-                )}
-              </div>
-
-              <div className="flex flex-wrap items-end gap-3 rounded-xl border border-white/10 bg-black/30 p-4">
-                <button
-                  disabled={busy || lottery.locked || !isOrganizer}
-                  onClick={handleLockParticipants}
-                  className="rounded-xl border border-amber-500/40 bg-amber-500/15 px-4 py-2 font-medium text-amber-200 hover:bg-amber-500/25 disabled:opacity-40"
-                >
-                  {lottery.locked ? '名單已鎖定 (Locked)' : '步驟 3：鎖定名單並計算 Merkle Root'}
-                </button>
-
-                <div className="flex-1 min-w-[240px]">
-                  <label className="mb-1 flex items-center justify-between gap-2 text-zinc-400">
-                    <span>步驟 4：輸入原 Secret Seed 進行 Reveal 並開獎</span>
-                    {!revealSeed && lottery.status !== 'COMPLETED' && (
-                      <button type="button" onClick={loadDemoSeed} className="text-violet-300 underline">
-                        載入示範 Seed（Demo）
-                      </button>
-                    )}
-                  </label>
-                  <input
-                    value={revealSeed}
-                    placeholder="初始化時產生的 Secret Seed"
-                    onChange={(e) => setRevealSeed(e.target.value)}
-                    disabled={lottery.status === 'COMPLETED' || lottery.status === 'FAILED'}
-                    className="w-full rounded-lg border border-white/15 bg-black/40 px-3 py-2 font-mono text-white disabled:opacity-50"
-                  />
-                </div>
-
-                <button
-                  disabled={busy || !isOrganizer || !revealSeed || lottery.status === 'COMPLETED'}
-                  onClick={handleExecuteLottery}
-                  className="rounded-xl bg-emerald-600 px-4 py-2 font-medium text-white hover:bg-emerald-500 disabled:opacity-40"
-                >
-                  {lottery.status === 'COMPLETED' ? '開獎已完成（不可重抽）' : '執行公平開獎 (drand + BLS)'}
-                </button>
-              </div>
-            </div>
-          )}
+function DrawStep({
+  n,
+  state,
+  title,
+  body,
+  children,
+}: {
+  n: number;
+  state: 'done' | 'current' | 'todo';
+  title: string;
+  body: string;
+  children?: React.ReactNode;
+}) {
+  return (
+    <li className="flex gap-4" aria-current={state === 'current' ? 'step' : undefined}>
+      <Ball n={state === 'done' ? '✓' : n} c={state === 'current' ? 'yellow' : state === 'done' ? 'ink' : 'mute'} />
+      <div className={`min-w-0 flex-1 space-y-3 ${state === 'todo' ? 'opacity-70' : ''}`}>
+        <div>
+          <div className="font-semibold">{title}</div>
+          <p className="text-[0.925rem] text-ink-soft">{body}</p>
         </div>
-      )}
+        {children}
+      </div>
+    </li>
+  );
+}
+
+function Stat({ label, value, sub, plain }: { label: string; value: React.ReactNode; sub?: string; plain?: boolean }) {
+  return (
+    <div className={plain ? '' : 'p-5'}>
+      <dt className="text-[0.85rem] text-ink-soft">{label}</dt>
+      <dd className="num text-[1.9rem] font-bold leading-tight">{value}</dd>
+      {sub && <dd className="text-[0.85rem] text-ink-soft">{sub}</dd>}
     </div>
   );
 }

@@ -3,6 +3,7 @@ import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
 import type { ApiConfig } from '../config.js';
 import { type AuthStore } from '../lib/auth-store.js';
+import type { ParticipantIdentityService } from '../services/participant-identity.js';
 import { SESSION_COOKIE_NAME, hashSessionToken } from './auth.js';
 
 const verifyMeIdSchema = z.object({
@@ -16,10 +17,17 @@ export function registerIdentityRoutes(
     store: AuthStore;
     config: ApiConfig;
     adapter: MeSdkIdentityAdapter;
+    identity?: ParticipantIdentityService;
     now?: () => Date;
   }
 ): void {
   const getNow = deps.now ?? (() => new Date());
+
+  async function sessionOf(request: any) {
+    const rawCookie = request.cookies?.[SESSION_COOKIE_NAME];
+    if (!rawCookie) return null;
+    return deps.store.findSessionByTokenHash(hashSessionToken(rawCookie, deps.config.SESSION_SECRET), getNow());
+  }
 
   app.post('/api/identity/me-id/verify', async (request, reply) => {
     const parsed = verifyMeIdSchema.safeParse(request.body);
@@ -29,7 +37,15 @@ export function registerIdentityRoutes(
 
     try {
       const result = await deps.adapter.verifyByAddressOrSubAccount(parsed.data);
+      // Bind the ME ID to the signed-in user only when the verified wallet is the session's own wallet.
+      const session = await sessionOf(request);
+      let boundToSession = false;
+      if (session && deps.identity && session.address.toLowerCase() === parsed.data.address.toLowerCase()) {
+        await deps.identity.recordVerified(session.userId, result, getNow());
+        boundToSession = true;
+      }
       return reply.send({
+        boundToSession,
         eligible: result.eligible,
         isDemo: result.isDemo,
         source: result.source,
@@ -71,6 +87,7 @@ export function registerIdentityRoutes(
         address: session.address,
         addressType: 'eth',
       });
+      await deps.identity?.recordVerified(session.userId, result, getNow());
       return reply.send({
         address: session.address,
         eligible: result.eligible,

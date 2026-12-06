@@ -26,7 +26,10 @@ const envSchema = z.object({
   ME_SAMPLE_REGISTER_EVENT_TX: z
     .string()
     .default('0xbc67f02592161763a4eb889ff20e30e4d03631cdae1d39c62f5b1ccded14cdf2'),
-  ME_ID_MODE: z.enum(['sdk', 'demo']).default('sdk'),
+  // sdk: vendor SDK; rest: query ME_HUB_REST directly (no SDK); demo: simulated identities
+  ME_ID_MODE: z.enum(['sdk', 'demo', 'rest']).default('sdk'),
+  /** Demo only: "0xabc=alice,0xdef=alice" maps several wallets to one demo ME ID. */
+  ME_ID_DEMO_ALIASES: z.string().optional(),
   SESSION_SECRET: z.string().min(16).default('dev-session-secret-change-me-32chars'),
   QUEUE_HMAC_SECRET: z.string().min(16).default('dev-queue-secret-change-me-32chars'),
   QR_HMAC_SECRET: z.string().min(16).default('dev-qr-secret-change-me-32chars'),
@@ -37,6 +40,16 @@ const envSchema = z.object({
 });
 
 export type ApiConfig = z.infer<typeof envSchema>;
+
+/** Parses ME_ID_DEMO_ALIASES ("0xabc=alice,0xdef=alice") into a lower-case address map. */
+export function parseDemoAliases(raw: string | undefined): Record<string, string> {
+  const out: Record<string, string> = {};
+  for (const pair of (raw ?? '').split(',').map((x) => x.trim()).filter(Boolean)) {
+    const [addr, alias] = pair.split('=').map((x) => x?.trim());
+    if (addr && alias) out[addr.toLowerCase()] = alias;
+  }
+  return out;
+}
 
 export function loadApiConfig(env: NodeJS.ProcessEnv = process.env): ApiConfig {
   return envSchema.parse(env);

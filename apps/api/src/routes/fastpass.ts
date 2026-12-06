@@ -7,7 +7,9 @@ import { z } from 'zod';
 import type { ApiConfig } from '../config.js';
 import type { AuthStore } from '../lib/auth-store.js';
 import type { EventRecord, EventService } from '../services/events.js';
+import type { DepositFlows } from '../services/deposit-flows.js';
 import type { NotificationService } from '../services/notifications.js';
+import type { ParticipantIdentityService } from '../services/participant-identity.js';
 import {
   HEARTBEAT_GRACE_MS,
   HEARTBEAT_TIMEOUT_MS,
@@ -44,6 +46,8 @@ export function registerFastPassRoutes(
     authStore: AuthStore;
     notifications?: NotificationService;
     config: ApiConfig;
+    identity: ParticipantIdentityService;
+    depositFlows?: DepositFlows;
     now?: () => Date;
   }
 ): void {
@@ -75,8 +79,30 @@ export function registerFastPassRoutes(
     return session;
   }
 
-  function participantKeyFor(userId: string, eventId: string): string {
-    return deriveParticipantKey(deps.config.PARTICIPANT_HMAC_SECRET, eventId, userId);
+  function findEvent(eventId: string): EventRecord | undefined {
+    try {
+      return deps.eventService.getEvent(eventId);
+    } catch {
+      return undefined;
+    }
+  }
+
+  /**
+   * participantKey from the verified ME ID (one person = one queue slot across wallets). Sends
+   * ME_ID_REQUIRED / ME_ID_LOOKUP_FAILED and returns null when the event requires an ME ID that
+   * cannot be confirmed.
+   */
+  async function participantKeyOrReply(
+    session: { userId: string; address: string },
+    eventId: string,
+    reply: any
+  ): Promise<string | null> {
+    const res = await deps.identity.participantKeyForSession(session, findEvent(eventId), eventId);
+    if (!res.ok) {
+      reply.code(res.statusCode).send({ error: res.error, message: res.message });
+      return null;
+    }
+    return res.participantKey;
   }
 
   function ensurePoolInitialized(ev: EventRecord): void {
@@ -144,7 +170,8 @@ export function registerFastPassRoutes(
     }
 
     const idempotencyKey = request.headers['idempotency-key'] as string | undefined;
-    const participantKey = participantKeyFor(session.userId, eventId);
+    const participantKey = await participantKeyOrReply(session, eventId, reply);
+    if (!participantKey) return;
 
     try {
       const res = await deps.fastPassService.enterQueue({
@@ -184,14 +211,14 @@ export function registerFastPassRoutes(
     const session = await requireSession(request, reply);
     if (!session) return;
     const { id: eventId } = request.params as { id: string };
-    const participantKey = participantKeyFor(session.userId, eventId);
+    const participantKey = await deps.identity.peekParticipantKey(session.userId, findEvent(eventId), eventId);
     const nowMs = getNow().getTime();
 
     await deps.expirySweeper?.sweepEvent(eventId, nowMs);
     const pool = deps.allocationRepo.getPoolSnapshot(eventId);
-    const entry = await deps.allocationRepo.runInTransaction((tx) =>
-      tx.findQueueByParticipant(eventId, participantKey)
-    );
+    const entry = participantKey
+      ? await deps.allocationRepo.runInTransaction((tx) => tx.findQueueByParticipant(eventId, participantKey))
+      : null;
 
     let connectionHealth: 'IDLE' | 'CONNECTED' | 'GRACE_PERIOD_RECOVERABLE' | 'ABANDONED' = 'IDLE';
     let remainingGraceSec = 0;
@@ -239,7 +266,8 @@ export function registerFastPassRoutes(
     const session = await requireSession(request, reply);
     if (!session) return;
     const { id: eventId } = request.params as { id: string };
-    const participantKey = participantKeyFor(session.userId, eventId);
+    const participantKey = await participantKeyOrReply(session, eventId, reply);
+    if (!participantKey) return;
     const nowMs = getNow().getTime();
 
     try {
@@ -286,7 +314,8 @@ export function registerFastPassRoutes(
     const session = await requireSession(request, reply);
     if (!session) return;
     const { id: eventId } = request.params as { id: string };
-    const participantKey = participantKeyFor(session.userId, eventId);
+    const participantKey = await participantKeyOrReply(session, eventId, reply);
+    if (!participantKey) return;
 
     try {
       const updated = await deps.fastPassService.advanceWaitingParticipant({
@@ -316,7 +345,8 @@ export function registerFastPassRoutes(
     const session = await requireSession(request, reply);
     if (!session) return;
     const { id: eventId } = request.params as { id: string };
-    const participantKey = participantKeyFor(session.userId, eventId);
+    const participantKey = await participantKeyOrReply(session, eventId, reply);
+    if (!participantKey) return;
     const nowMs = getNow().getTime();
 
     const { releasedEntry, promotedEntry } =
@@ -375,7 +405,8 @@ export function registerFastPassRoutes(
     }
 
     const nowMs = getNow().getTime();
-    const myParticipantKey = participantKeyFor(session.userId, eventId);
+    const myParticipantKey = await participantKeyOrReply(session, eventId, reply);
+    if (!myParticipantKey) return;
     const scenario = parsed.data.scenario;
 
     if (scenario === 'SEED_CROWD') {
@@ -526,6 +557,7 @@ export function registerFastPassRoutes(
         promotedParticipantKey: promotedEntry?.participantKey,
         nowIso: new Date(nowMs).toISOString(),
       });
+      const depositRefund = deps.depositFlows?.releaseAfterOrderEnded(eventId, pending.participantKey) ?? null;
 
       deps.notifications?.push({
         userId: session.userId,
@@ -540,6 +572,7 @@ export function registerFastPassRoutes(
         ok: true,
         expiredOrderId: pending.id,
         promotedWaitlist: Boolean(promotedEntry),
+        depositRefund,
         releaseLog,
         message: `已模擬付款逾時（EXPIRED）：保留座位 ${
           pending.seatIds?.join(', ') || ''

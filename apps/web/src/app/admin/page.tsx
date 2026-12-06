@@ -1,6 +1,7 @@
 'use client';
 
 import { useEffect, useState } from 'react';
+import { ErrorNotice, Loading, Notice, PageHeader } from '@/components/ui';
 import { apiFetch } from '@/lib/api';
 
 interface AuditLogEntry {
@@ -30,10 +31,12 @@ interface AdminOverview {
 export default function AdminPage() {
   const [overview, setOverview] = useState<AdminOverview | null>(null);
   const [netStatus, setNetStatus] = useState<Record<string, unknown> | null>(null);
-  const [err, setErr] = useState('');
+  const [err, setErr] = useState<unknown>(null);
+  const [loading, setLoading] = useState(true);
 
   async function loadAll() {
-    setErr('');
+    setErr(null);
+    setLoading(true);
     try {
       const [ov, ns] = await Promise.all([
         apiFetch<AdminOverview>('/api/admin/overview'),
@@ -42,7 +45,9 @@ export default function AdminPage() {
       setOverview(ov);
       setNetStatus(ns);
     } catch (e) {
-      setErr(e instanceof Error ? e.message : String(e));
+      setErr(e);
+    } finally {
+      setLoading(false);
     }
   }
 
@@ -51,136 +56,106 @@ export default function AdminPage() {
   }, []);
 
   return (
-    <div className="space-y-6">
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <div>
-          <h1 className="text-2xl font-bold text-white">平台管理員後台（Admin Console）</h1>
-          <p className="mt-1 text-xs text-zinc-400">
-            檢視 ME ID 驗證模式、Attester 簽章設定、Gate C 測試網上鏈狀態與平台稽核紀錄（Audit Logs）。
-          </p>
-        </div>
-        <button
-          onClick={loadAll}
-          className="rounded-xl border border-white/15 px-3 py-2 text-xs text-zinc-200 hover:bg-white/10"
-        >
-          重新整理狀態
-        </button>
-      </div>
+    <div className="space-y-8">
+      <PageHeader
+        title="平台管理"
+        lead="檢視身分驗證模式、資格簽章服務、合約部署狀態與稽核紀錄。"
+        actions={
+          <button onClick={loadAll} className="btn btn-ghost btn-sm">
+            重新整理
+          </button>
+        }
+      />
 
-      <div className="rounded-2xl border border-amber-500/30 bg-amber-500/10 p-4 text-xs text-amber-200">
-        管理員權限限制（PRD §20.2）：平台管理員<strong>不得直接修改</strong>已完成抽籤的
-        Seed、參與名單 Merkle Root 或中籤結果。所有關鍵操作皆不可逆並寫入下方 Audit Logs。
-      </div>
+      <Notice tone="info" title="管理員也不能改開獎">
+        已完成抽籤的秘密值、報名名單 Root 與中籤結果，平台管理員都無法修改。所有關鍵操作都寫入下方稽核紀錄。
+      </Notice>
 
-      {err && (
-        <div className="rounded-xl border border-red-500/30 bg-red-500/10 p-3 text-xs text-red-200">
-          取得管理資訊失敗：{err}
-        </div>
-      )}
+      {loading && <Loading />}
+      {Boolean(err) && <ErrorNotice error={err} />}
 
       {overview && (
-        <div className="grid gap-4 sm:grid-cols-4">
-          <div className="rounded-2xl border border-white/10 bg-[#12121c] p-4">
-            <div className="text-xs text-zinc-400">ME ID 驗證模式</div>
-            <div className="mt-1 text-lg font-bold text-white">
-              {overview.meIdMode === 'demo' ? '示範模式 (demo)' : '正式 SDK 模式 (sdk)'}
-            </div>
-            <div className="mt-1 text-[11px] text-zinc-500">
-              {overview.meIdMode === 'demo'
-                ? '支援展示用示範身分登入'
-                : '強制真實 Meta Earth 簽章驗證'}
-            </div>
+        <dl className="sheet grid divide-y divide-rule-soft sm:grid-cols-2 sm:divide-y-0 lg:grid-cols-4 lg:divide-x">
+          <div className="space-y-1 p-5">
+            <dt className="text-[0.85rem] text-ink-soft">ME ID 驗證模式</dt>
+            <dd className="text-lg font-bold">{overview.meIdMode === 'demo' ? '示範模式' : '正式 SDK 模式'}</dd>
+            <dd className="text-[0.85rem] text-ink-soft">{overview.meIdMode === 'demo' ? '可用示範身分登入' : '需要真實 Meta Earth 簽章'}</dd>
           </div>
-
-          <div className="rounded-2xl border border-white/10 bg-[#12121c] p-4">
-            <div className="text-xs text-zinc-400">Attester 簽章服務</div>
-            <div className="mt-1 text-lg font-bold text-emerald-300">
-              {overview.attesterConfigured ? '已設定 (secp256k1)' : '待設定私鑰'}
-            </div>
-            <div className="mt-1 truncate font-mono text-[11px] text-zinc-500">
-              Key ID: {overview.attesterKeyId}
-            </div>
+          <div className="space-y-1 p-5">
+            <dt className="text-[0.85rem] text-ink-soft">資格簽章服務</dt>
+            <dd className={`text-lg font-bold ${overview.attesterConfigured ? 'text-refund' : 'text-ball-ink'}`}>
+              {overview.attesterConfigured ? '已設定' : '尚未設定私鑰'}
+            </dd>
+            <dd className="hash truncate">{overview.attesterKeyId}</dd>
           </div>
-
-          <div className="rounded-2xl border border-white/10 bg-[#12121c] p-4">
-            <div className="text-xs text-zinc-400">Gate C 智能合約上鏈</div>
-            <div
-              className={`mt-1 text-lg font-bold ${
-                overview.gateCDeployed ? 'text-emerald-300' : 'text-amber-300'
-              }`}
-            >
-              {overview.gateCDeployed ? '已部署 (PASS)' : 'BLOCKED（待測試代幣）'}
-            </div>
-            {overview.registryContractAddress && (
-              <div className="mt-1 truncate font-mono text-[11px] text-zinc-400">
-                Registry: {overview.registryContractAddress}
-              </div>
-            )}
-            <div className="mt-1 text-[11px] text-zinc-500">
-              Hub {overview.hubChainId} · EVM {overview.evmChainId}
-            </div>
+          <div className="space-y-1 p-5">
+            <dt className="text-[0.85rem] text-ink-soft">測試網合約</dt>
+            <dd className={`text-lg font-bold ${overview.gateCDeployed ? 'text-refund' : 'text-ball-ink'}`}>
+              {overview.gateCDeployed ? '已部署' : '尚未部署'}
+            </dd>
+            {overview.registryContractAddress && <dd className="hash truncate">{overview.registryContractAddress}</dd>}
+            <dd className="text-[0.85rem] text-ink-soft">
+              Hub {overview.hubChainId}，EVM {overview.evmChainId}
+            </dd>
           </div>
-
-          <div className="rounded-2xl border border-white/10 bg-[#12121c] p-4">
-            <div className="text-xs text-zinc-400">平台活動總數 / 稽核紀錄</div>
-            <div className="mt-1 text-lg font-bold text-white">
+          <div className="space-y-1 p-5">
+            <dt className="text-[0.85rem] text-ink-soft">活動與紀錄</dt>
+            <dd className="num text-[1.9rem] font-bold leading-tight">
               {overview.eventCount} 場 / {overview.auditLogs.length} 筆
-            </div>
-            <div className="mt-1 text-[11px] text-zinc-500">資料來源：API 伺服器記憶體（重啟後重置）</div>
+            </dd>
+            <dd className="text-[0.85rem] text-ink-soft">存在 API 記憶體，重啟後重置</dd>
           </div>
-        </div>
+        </dl>
       )}
 
-      <div className="rounded-2xl border border-white/10 bg-[#12121c] p-5 space-y-3">
-        <h2 className="text-sm font-semibold text-white">系統稽核紀錄（Audit Logs，最新 30 筆）</h2>
+      <section className="sheet overflow-hidden" aria-labelledby="audit">
+        <h2 id="audit" className="t-title px-5 pt-5 text-xl sm:px-6">
+          稽核紀錄（最新 30 筆）
+        </h2>
         {!overview || overview.auditLogs.length === 0 ? (
-          <div className="py-4 text-xs text-zinc-400">目前尚無稽核紀錄。</div>
+          <p className="p-5 text-ink-soft sm:px-6">目前沒有稽核紀錄。</p>
         ) : (
-          <div className="overflow-x-auto">
-            <table className="w-full text-left text-xs">
-              <thead className="border-b border-white/10 text-zinc-400">
-                <tr>
-                  <th className="py-2 pr-3">時間</th>
-                  <th className="py-2 pr-3">動作 Action</th>
-                  <th className="py-2 pr-3">目標</th>
-                  <th className="py-2 pr-3">操作者 Actor</th>
-                  <th className="py-2">摘要 Summary</th>
+          <div className="mt-3 overflow-x-auto">
+            <table className="w-full min-w-[44rem] text-left text-[0.875rem]">
+              <thead className="text-ink-soft">
+                <tr className="border-b border-rule-soft">
+                  <th scope="col" className="px-5 py-2 font-semibold sm:px-6">時間</th>
+                  <th scope="col" className="px-3 py-2 font-semibold">動作</th>
+                  <th scope="col" className="px-3 py-2 font-semibold">對象</th>
+                  <th scope="col" className="px-3 py-2 font-semibold">操作者</th>
+                  <th scope="col" className="px-5 py-2 font-semibold sm:px-6">內容</th>
                 </tr>
               </thead>
-              <tbody className="divide-y divide-white/5 text-zinc-200">
+              <tbody>
                 {overview.auditLogs.map((log, idx) => (
-                  <tr key={log.id ?? `${log.action}-${idx}`}>
-                    <td className="py-2 pr-3 whitespace-nowrap text-zinc-400">
+                  <tr key={log.id ?? `${log.action}-${idx}`} className="border-b border-rule-soft align-top last:border-0">
+                    <td className="whitespace-nowrap px-5 py-2 text-ink-soft sm:px-6">
                       {log.createdAt ? new Date(log.createdAt).toLocaleString('zh-TW') : '-'}
                     </td>
-                    <td className="py-2 pr-3 font-mono text-violet-300">{log.action}</td>
-                    <td className="py-2 pr-3 font-mono text-[11px] text-zinc-400">
+                    <td className="px-3 py-2 font-semibold">{log.action}</td>
+                    <td className="hash px-3 py-2">
                       {log.targetType}:{log.targetId.slice(0, 14)}
                     </td>
-                    <td className="py-2 pr-3 font-mono text-[11px]">
-                      {log.actorId.slice(0, 12)} ({log.actorRole})
+                    <td className="hash px-3 py-2">
+                      {log.actorId.slice(0, 12)}（{log.actorRole}）
                     </td>
-                    <td className="py-2 font-mono text-[11px] text-zinc-400 break-all">
-                      {log.summaryJson}
-                    </td>
+                    <td className="hash px-5 py-2 sm:px-6">{log.summaryJson}</td>
                   </tr>
                 ))}
               </tbody>
             </table>
           </div>
         )}
-      </div>
+      </section>
 
-      <div className="rounded-2xl border border-white/10 bg-[#12121c] p-5 space-y-3">
-        <h2 className="text-sm font-semibold text-white">ME Network 鏈上同步與節點回報明細</h2>
+      <details className="sheet p-5 sm:p-6">
+        <summary className="cursor-pointer font-semibold">ME Network 連線細節</summary>
         {netStatus ? (
-          <pre className="overflow-x-auto rounded-xl bg-black/40 p-4 font-mono text-xs text-zinc-200">
-            {JSON.stringify(netStatus, null, 2)}
-          </pre>
+          <pre className="hash mt-3 overflow-x-auto whitespace-pre-wrap rounded-lg bg-paper p-4">{JSON.stringify(netStatus, null, 2)}</pre>
         ) : (
-          <div className="text-xs text-zinc-400">無法取得後端網路狀態</div>
+          <p className="mt-2 text-ink-soft">取不到後端網路狀態。</p>
         )}
-      </div>
+      </details>
     </div>
   );
 }

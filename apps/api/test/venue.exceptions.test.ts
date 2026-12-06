@@ -2,6 +2,7 @@ import { Wallet } from 'ethers';
 import { describe, expect, it } from 'vitest';
 import { loadApiConfig } from '../src/config.js';
 import { buildServer } from '../src/server.js';
+import { verifiedMeIdAdapter } from './helpers.js';
 
 type App = Awaited<ReturnType<typeof buildServer>>;
 
@@ -109,7 +110,7 @@ function seatStatus(snap: any, seatId: string): string {
 
 describe('PRD v2.1 venue ticketing: seat selection, queue and exception handling', () => {
   it('exposes venue zones, labels the map as Demo, and hides raw queue sequence from buyers', async () => {
-    const app = await buildServer({ config: loadApiConfig({ NODE_ENV: 'test' }) });
+    const app = await buildServer({ config: loadApiConfig({ NODE_ENV: 'test' }), identityAdapter: verifiedMeIdAdapter() });
     const a = await login(app);
     const { eventId } = await createEvent(app, a, { total: 4 });
 
@@ -128,7 +129,7 @@ describe('PRD v2.1 venue ticketing: seat selection, queue and exception handling
   });
 
   it('locks seats atomically, then voluntary cancel releases the seat and promotes the waitlist', async () => {
-    const app = await buildServer({ config: loadApiConfig({ NODE_ENV: 'test' }) });
+    const app = await buildServer({ config: loadApiConfig({ NODE_ENV: 'test' }), identityAdapter: verifiedMeIdAdapter() });
     const [a, b, c] = [await login(app), await login(app), await login(app)];
     const { eventId, ticketTypeId } = await createEvent(app, a, { total: 2 });
 
@@ -179,7 +180,7 @@ describe('PRD v2.1 venue ticketing: seat selection, queue and exception handling
   });
 
   it('only one of two concurrent buyers wins the same seat', async () => {
-    const app = await buildServer({ config: loadApiConfig({ NODE_ENV: 'test' }) });
+    const app = await buildServer({ config: loadApiConfig({ NODE_ENV: 'test' }), identityAdapter: verifiedMeIdAdapter() });
     const [a, b] = [await login(app), await login(app)];
     const { eventId, ticketTypeId } = await createEvent(app, a, { total: 2 });
     await join(app, eventId, a);
@@ -194,7 +195,7 @@ describe('PRD v2.1 venue ticketing: seat selection, queue and exception handling
   });
 
   it('voluntary leave from the waiting room cancels the queue entry immediately', async () => {
-    const app = await buildServer({ config: loadApiConfig({ NODE_ENV: 'test' }) });
+    const app = await buildServer({ config: loadApiConfig({ NODE_ENV: 'test' }), identityAdapter: verifiedMeIdAdapter() });
     const a = await login(app);
     const { eventId } = await createEvent(app, a, { total: 2 });
 
@@ -221,6 +222,7 @@ describe('PRD v2.1 venue ticketing: seat selection, queue and exception handling
     let t = Date.now();
     const app = await buildServer({
       config: loadApiConfig({ NODE_ENV: 'test' }),
+      identityAdapter: verifiedMeIdAdapter(),
       now: () => new Date(t),
     });
     const a = await login(app);
@@ -272,6 +274,7 @@ describe('PRD v2.1 venue ticketing: seat selection, queue and exception handling
     let t = Date.now();
     const app = await buildServer({
       config: loadApiConfig({ NODE_ENV: 'test' }),
+      identityAdapter: verifiedMeIdAdapter(),
       now: () => new Date(t),
     });
     const [a, b, c] = [await login(app), await login(app), await login(app)];
@@ -315,6 +318,7 @@ describe('PRD v2.1 venue ticketing: seat selection, queue and exception handling
     let t = Date.now();
     const app = await buildServer({
       config: loadApiConfig({ NODE_ENV: 'test' }),
+      identityAdapter: verifiedMeIdAdapter(),
       now: () => new Date(t),
     });
     const [a, b] = [await login(app), await login(app)];
@@ -340,7 +344,7 @@ describe('PRD v2.1 venue ticketing: seat selection, queue and exception handling
   });
 
   it('demo exception simulator drives crowd, grace recovery, abandonment and payment timeout', async () => {
-    const app = await buildServer({ config: loadApiConfig({ NODE_ENV: 'test' }) });
+    const app = await buildServer({ config: loadApiConfig({ NODE_ENV: 'test' }), identityAdapter: verifiedMeIdAdapter() });
     const simulate = (eventId: string, cookie: string, scenario: string) =>
       app.inject({
         method: 'POST',

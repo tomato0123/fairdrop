@@ -1,5 +1,6 @@
 import type { FastPassServiceV2, InMemoryAllocationRepository } from '@fairdrop/allocation';
 import type { TicketingServiceV2 } from '@fairdrop/ticketing';
+import type { DepositFlows } from './deposit-flows.js';
 import type { EventService } from './events.js';
 import type { NotificationService } from './notifications.js';
 import type { VenueSeatService } from './venue-seats.js';
@@ -19,6 +20,9 @@ export interface ExpirySweeper {
  * 2. Purchase qualifications past expiry with no live order -> EXPIRED, slot released
  * 3. WAITING queue entries past heartbeat timeout + grace period -> ABANDONED
  * 4. Safety net: stray seat holds past their deadline -> released
+ * 5. Deposits of expired orders -> REFUNDED (ORDER_CANCELLED) unless still backing a purchase
+ * 6. Lottery winners past their purchase window -> qualification EXPIRED (deposit refunded),
+ *    next waitlisted participant promoted
  * RESERVED entries holding a live/paid order are never touched by a disconnect.
  */
 export function createExpirySweeper(deps: {
@@ -28,12 +32,36 @@ export function createExpirySweeper(deps: {
   ticketingService: TicketingServiceV2;
   venueSeatService: VenueSeatService;
   notifications?: NotificationService;
+  /** Set after construction (DepositFlows itself needs the sweeper's sibling services). */
+  depositFlows?: () => DepositFlows | undefined;
 }): ExpirySweeper {
   const { allocationRepo, fastPassService, ticketingService, venueSeatService } = deps;
 
   async function sweepEvent(eventId: string, nowMs: number): Promise<void> {
-    if (!allocationRepo.getPoolSnapshot(eventId)) return;
+    const flows = deps.depositFlows?.();
+    const hasPool = Boolean(allocationRepo.getPoolSnapshot(eventId));
     const nowIso = new Date(nowMs).toISOString();
+
+    if (!hasPool) {
+      // LuckyDraw-only events have no FastPass pool: still expire unpaid orders, free their seats,
+      // release deposits and run the lottery qualification window.
+      const expired = await ticketingService.sweepExpiredPendingOrders(eventId, nowMs);
+      for (const o of expired) {
+        if (o.seatIds?.length) {
+          await venueSeatService.releaseOrderSeats({
+            eventId,
+            orderId: o.id,
+            reason: 'PAYMENT_TIMEOUT',
+            poolType: 'LOTTERY',
+            releasedParticipantKey: o.participantKey,
+            nowIso,
+          });
+        }
+        flows?.releaseAfterOrderEnded(eventId, o.participantKey);
+      }
+      flows?.sweepLottery(eventId);
+      return;
+    }
 
     // 1. Expired pending orders
     const expiredOrders = await ticketingService.sweepExpiredPendingOrders(eventId, nowMs);
@@ -54,6 +82,7 @@ export function createExpirySweeper(deps: {
         promotedParticipantKey: promotedEntry?.participantKey,
         nowIso,
       });
+      flows?.releaseAfterOrderEnded(eventId, o.participantKey);
       deps.notifications?.push({
         userId: o.userId,
         type: 'ORDER_EXPIRED',
@@ -104,11 +133,13 @@ export function createExpirySweeper(deps: {
 
     // 4. Safety net for stray seat holds
     await venueSeatService.releaseExpiredHolds(eventId, nowMs);
+
+    // 6. Lottery qualification windows (Hybrid)
+    flows?.sweepLottery(eventId);
   }
 
   async function sweepAll(nowMs: number): Promise<void> {
     for (const ev of deps.eventService.listEvents({ limit: 50 }).items) {
-      if (ev.allocationMode === 'LUCKYDRAW') continue;
       await sweepEvent(ev.id, nowMs);
     }
   }

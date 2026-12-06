@@ -18,6 +18,15 @@ export interface AuthSessionRecord {
   expiresAt: Date;
 }
 
+/** A successful ME ID check stored on the user (no raw DID: only its reference hash). */
+export interface VerifiedIdentityRecord {
+  didReferenceHash: string;
+  source: string;
+  kycLevel?: string;
+  isDemo: boolean;
+  verifiedAtIso: string;
+}
+
 export interface AuthStore {
   createNonce(address: string, nonce: string, expiresAt: Date): Promise<AuthNonceRecord>;
   consumeNonce(address: string, nonce: string, now: Date): Promise<AuthNonceRecord | null>;
@@ -44,12 +53,15 @@ export interface AuthStore {
     summaryJson: string;
   }): Promise<void>;
   listAuditLogs?(limit?: number): Promise<Array<Record<string, unknown>>>;
+  saveVerifiedIdentity?(userId: string, rec: VerifiedIdentityRecord): Promise<void>;
+  findVerifiedIdentity?(userId: string): Promise<VerifiedIdentityRecord | null>;
 }
 
 export class InMemoryAuthStore implements AuthStore {
   private nonces = new Map<string, AuthNonceRecord>();
   private users = new Map<string, { id: string; role: string; displayName: string }>();
   private sessions = new Map<string, AuthSessionRecord>();
+  private identities = new Map<string, VerifiedIdentityRecord>();
   public auditLogs: Array<Record<string, unknown>> = [];
 
   async createNonce(address: string, nonce: string, expiresAt: Date): Promise<AuthNonceRecord> {
@@ -128,6 +140,15 @@ export class InMemoryAuthStore implements AuthStore {
     summaryJson: string;
   }): Promise<void> {
     this.auditLogs.push({ ...entry, createdAt: new Date().toISOString() });
+  }
+
+  async saveVerifiedIdentity(userId: string, rec: VerifiedIdentityRecord): Promise<void> {
+    this.identities.set(userId, { ...rec });
+  }
+
+  async findVerifiedIdentity(userId: string): Promise<VerifiedIdentityRecord | null> {
+    const rec = this.identities.get(userId);
+    return rec ? { ...rec } : null;
   }
 
   async listAuditLogs(limit = 50): Promise<Array<Record<string, unknown>>> {

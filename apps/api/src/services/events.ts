@@ -3,9 +3,18 @@ import {
   canEditAllocationRules,
   canTransitionEventStatus,
   computeCanonicalSettingsHash,
+  DEFAULT_DEPOSIT_SETTINGS,
   type AllocationMode,
+  type DepositSettings,
   type EventStatus,
+  type NoShowPolicy,
 } from '@fairdrop/shared';
+import { isValidMecAmount, normalizeMec } from './mec-amount.js';
+
+/** Default reveal deadline for lottery modes: regClosesAt + 24 h (SPEC §1). */
+export const DEFAULT_REVEAL_DELAY_MS = 24 * 3600_000;
+export const MIN_QR_ROTATION_SEC = 5;
+export const MAX_QR_ROTATION_SEC = 600;
 
 export interface TicketTypeInput {
   name: string;
@@ -16,7 +25,8 @@ export interface TicketTypeInput {
   lotteryQuota: number;
 }
 
-export interface EventRecord {
+/** EventRecord carries DepositSettings as top-level fields (SPEC §7: GET /api/events/:id). */
+export interface EventRecord extends DepositSettings {
   id: string;
   organizerId: string;
   title: string;
@@ -72,6 +82,34 @@ export interface CreateEventInput {
   timeoutPolicy?: 'FASTPASS_WAITLIST' | 'LOTTERY_POOL';
   anchorOnChain?: boolean;
   ticketTypes: TicketTypeInput[];
+  depositAmountMec?: string;
+  organizerBondMec?: string;
+  revealDeadline?: string;
+  noShowPolicy?: NoShowPolicy;
+  resalePriceCap?: boolean;
+  qrRotationSec?: number;
+}
+
+const DEPOSIT_SETTING_KEYS = [
+  'depositAmountMec',
+  'organizerBondMec',
+  'revealDeadline',
+  'noShowPolicy',
+  'resalePriceCap',
+  'qrRotationSec',
+] as const;
+
+/** Picks the DepositSettings of an event record. */
+export function depositSettingsOf(ev: DepositSettings): DepositSettings {
+  const out: DepositSettings = {
+    depositAmountMec: ev.depositAmountMec,
+    organizerBondMec: ev.organizerBondMec,
+    noShowPolicy: ev.noShowPolicy,
+    resalePriceCap: ev.resalePriceCap,
+    qrRotationSec: ev.qrRotationSec,
+  };
+  if (ev.revealDeadline) out.revealDeadline = ev.revealDeadline;
+  return out;
 }
 
 export class EventService {
@@ -126,6 +164,62 @@ export class EventService {
     }
   }
 
+  /**
+   * Validates and normalizes deposit settings (SPEC §1). revealDeadline only applies to lottery modes and
+   * defaults to regClosesAt + 24 h; amounts are normalized decimal MEC strings so the hash is stable.
+   */
+  private resolveDepositSettings(input: {
+    allocationMode: AllocationMode;
+    regClosesAt?: string;
+    depositAmountMec?: string;
+    organizerBondMec?: string;
+    revealDeadline?: string;
+    noShowPolicy?: NoShowPolicy;
+    resalePriceCap?: boolean;
+    qrRotationSec?: number;
+  }): DepositSettings {
+    const amount = (label: string, v: string | undefined, def: string) => {
+      const raw = (v ?? def).trim();
+      if (!isValidMecAmount(raw)) {
+        throw new EventServiceError(400, 'INVALID_DEPOSIT_SETTINGS', `${label} must be a decimal MEC amount (e.g. "50" or "12.5")`);
+      }
+      return normalizeMec(raw);
+    };
+    const qrRotationSec = input.qrRotationSec ?? DEFAULT_DEPOSIT_SETTINGS.qrRotationSec;
+    if (!Number.isInteger(qrRotationSec) || qrRotationSec < MIN_QR_ROTATION_SEC || qrRotationSec > MAX_QR_ROTATION_SEC) {
+      throw new EventServiceError(
+        400,
+        'INVALID_DEPOSIT_SETTINGS',
+        `qrRotationSec must be an integer between ${MIN_QR_ROTATION_SEC} and ${MAX_QR_ROTATION_SEC}`
+      );
+    }
+    const settings: DepositSettings = {
+      depositAmountMec: amount('depositAmountMec', input.depositAmountMec, DEFAULT_DEPOSIT_SETTINGS.depositAmountMec),
+      organizerBondMec: amount('organizerBondMec', input.organizerBondMec, DEFAULT_DEPOSIT_SETTINGS.organizerBondMec),
+      noShowPolicy: input.noShowPolicy ?? DEFAULT_DEPOSIT_SETTINGS.noShowPolicy,
+      resalePriceCap: input.resalePriceCap ?? DEFAULT_DEPOSIT_SETTINGS.resalePriceCap,
+      qrRotationSec,
+    };
+    if (input.allocationMode !== 'FASTPASS') {
+      let deadlineMs: number | undefined;
+      if (input.revealDeadline) {
+        deadlineMs = new Date(input.revealDeadline).getTime();
+        if (Number.isNaN(deadlineMs)) {
+          throw new EventServiceError(400, 'INVALID_SCHEDULE', 'revealDeadline is not a valid date');
+        }
+        if (input.regClosesAt && deadlineMs <= new Date(input.regClosesAt).getTime()) {
+          throw new EventServiceError(400, 'INVALID_SCHEDULE', 'revealDeadline must be after regClosesAt');
+        }
+      } else if (input.regClosesAt) {
+        deadlineMs = new Date(input.regClosesAt).getTime() + DEFAULT_REVEAL_DELAY_MS;
+      }
+      if (deadlineMs !== undefined && !Number.isNaN(deadlineMs)) {
+        settings.revealDeadline = new Date(deadlineMs).toISOString();
+      }
+    }
+    return settings;
+  }
+
   private computeHash(ev: Omit<EventRecord, 'settingsHash'>): `0x${string}` {
     return computeCanonicalSettingsHash({
       title: ev.title,
@@ -145,6 +239,7 @@ export class EventService {
         fastPassQuota: t.fastPassQuota,
         lotteryQuota: t.lotteryQuota,
       })),
+      deposit: depositSettingsOf(ev),
     });
   }
 
@@ -174,6 +269,7 @@ export class EventService {
       anchorOnChain: input.anchorOnChain ?? true,
       ticketTypes: input.ticketTypes.map((t) => ({ ...t, id: crypto.randomUUID() })),
       createdAt: new Date().toISOString(),
+      ...this.resolveDepositSettings(input),
     };
 
     const record: EventRecord = {
@@ -231,7 +327,8 @@ export class EventService {
       patch.allocationMode !== undefined ||
       patch.ticketTypes !== undefined ||
       patch.timeoutPolicy !== undefined ||
-      patch.requireMeId !== undefined;
+      patch.requireMeId !== undefined ||
+      DEPOSIT_SETTING_KEYS.some((k) => patch[k] !== undefined);
 
     if (touchesAllocation && !canEditAllocationRules(existing.status)) {
       throw new EventServiceError(
@@ -241,12 +338,24 @@ export class EventService {
       );
     }
 
-    const merged: Omit<EventRecord, 'settingsHash'> = {
+    const mergedBase = {
       ...existing,
       ...patch,
       ticketTypes: patch.ticketTypes
         ? patch.ticketTypes.map((t) => ({ ...t, id: crypto.randomUUID() }))
         : existing.ticketTypes,
+    };
+    // Re-derive the default reveal deadline only when it was not set explicitly in this patch and
+    // the schedule or mode changed; otherwise keep the stored value.
+    const scheduleChanged = patch.regClosesAt !== undefined || patch.allocationMode !== undefined;
+    const merged: Omit<EventRecord, 'settingsHash'> = {
+      ...mergedBase,
+      revealDeadline: undefined,
+      ...this.resolveDepositSettings({
+        ...mergedBase,
+        revealDeadline:
+          patch.revealDeadline ?? (scheduleChanged ? undefined : existing.revealDeadline),
+      }),
     };
 
     this.validatePoolsAndSchedule(merged);

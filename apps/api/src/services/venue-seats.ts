@@ -154,6 +154,12 @@ export class VenueSeatService {
     };
   }
 
+  /** Ticket type (zone) of a seat, without reserving it; undefined for unknown seats. */
+  peekSeatTicketTypeId(ev: EventRecord, seatId: string): string | undefined {
+    this.ensureVenueInitialized(ev);
+    return this.eventSeats.get(ev.id)?.get(seatId.trim().toUpperCase())?.ticketTypeId;
+  }
+
   async reserveSeats(params: {
     ev: EventRecord;
     userId: string;

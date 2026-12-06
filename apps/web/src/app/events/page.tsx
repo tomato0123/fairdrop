@@ -1,34 +1,17 @@
 'use client';
 
-import Link from 'next/link';
 import { useEffect, useState } from 'react';
-import { StatusBadge } from '@/components/StatusBadge';
+import { EventStub, type EventListItem } from '@/components/EventStub';
+import { ErrorNotice, Loading, PageHeader } from '@/components/ui';
 import { apiFetch } from '@/lib/api';
-import { formatEventDate, summarizeTicketTypes } from '@/lib/ticket-summary';
-
-interface EventItem {
-  id: string;
-  title: string;
-  description: string;
-  venue: string;
-  eventDate: string;
-  allocationMode: 'FASTPASS' | 'HYBRID' | 'LUCKYDRAW';
-  status: string;
-  ticketTypes: Array<{
-    name: string;
-    price: string;
-    totalQuantity: number;
-    fastPassQuota: number;
-    lotteryQuota: number;
-  }>;
-}
 
 export default function EventsPage() {
-  const [events, setEvents] = useState<EventItem[]>([]);
+  const [events, setEvents] = useState<EventListItem[]>([]);
   const [mode, setMode] = useState<string>('');
   const [status, setStatus] = useState<string>('');
   const [search, setSearch] = useState<string>('');
   const [loading, setLoading] = useState(true);
+  const [error, setError] = useState<unknown>(null);
 
   useEffect(() => {
     setLoading(true);
@@ -36,86 +19,82 @@ export default function EventsPage() {
     if (mode) params.set('allocationMode', mode);
     if (status) params.set('status', status);
     if (search) params.set('search', search);
-    apiFetch<{ items: EventItem[] }>(`/api/events?${params.toString()}`)
-      .then((r) => setEvents(r.items))
-      .catch(() => setEvents([]))
+    apiFetch<{ items: EventListItem[] }>(`/api/events?${params.toString()}`)
+      .then((r) => {
+        setEvents(r.items);
+        setError(null);
+      })
+      .catch((e) => {
+        setEvents([]);
+        setError(e);
+      })
       .finally(() => setLoading(false));
   }, [mode, status, search]);
 
+  const filtered = Boolean(mode || status || search);
+
   return (
-    <div className="space-y-6">
-      <div className="flex flex-wrap items-center justify-between gap-4">
-        <div>
-          <h1 className="text-2xl font-bold text-white">探索活動</h1>
-          <p className="text-xs text-zinc-400">依分配模式、狀態或關鍵字篩選可參與活動</p>
-        </div>
-        <div className="flex flex-wrap gap-2">
-          <input
-            type="text"
-            placeholder="搜尋活動名稱或場地..."
-            value={search}
-            onChange={(e) => setSearch(e.target.value)}
-            className="rounded-xl border border-white/15 bg-[#12121c] px-3 py-2 text-sm text-white outline-none focus:border-violet-500"
-          />
-          <select
-            value={mode}
-            onChange={(e) => setMode(e.target.value)}
-            className="rounded-xl border border-white/15 bg-[#12121c] px-3 py-2 text-sm text-white outline-none"
-          >
-            <option value="">全部模式</option>
-            <option value="FASTPASS">FastPass 先到先得</option>
-            <option value="HYBRID">Hybrid 混合分配</option>
-            <option value="LUCKYDRAW">LuckyDraw 公平抽籤</option>
-          </select>
-          <select
-            value={status}
-            onChange={(e) => setStatus(e.target.value)}
-            className="rounded-xl border border-white/15 bg-[#12121c] px-3 py-2 text-sm text-white outline-none"
-          >
-            <option value="">全部狀態</option>
-            <option value="SALES_OPEN">售票中</option>
-            <option value="REGISTRATION_OPEN">報名中</option>
-            <option value="RESULT_PUBLISHED">抽籤結果已公布</option>
-            <option value="PUBLISHED">已發布</option>
-          </select>
-        </div>
-      </div>
+    <div className="space-y-8">
+      <PageHeader title="活動" lead="每場活動的票區、名額、押金與開獎規則都在購買前公開，發布後不能更改。" />
+
+      <form role="search" className="grid gap-3 sm:grid-cols-[1fr_auto_auto]" onSubmit={(e) => e.preventDefault()}>
+        <label className="sr-only" htmlFor="ev-search">
+          搜尋活動
+        </label>
+        <input
+          id="ev-search"
+          type="search"
+          placeholder="搜尋活動名稱或場地"
+          value={search}
+          onChange={(e) => setSearch(e.target.value)}
+          className="field"
+        />
+        <label className="sr-only" htmlFor="ev-mode">
+          分配方式
+        </label>
+        <select id="ev-mode" value={mode} onChange={(e) => setMode(e.target.value)} className="field sm:w-48">
+          <option value="">全部分配方式</option>
+          <option value="FASTPASS">先到先得</option>
+          <option value="HYBRID">先到先得＋抽籤</option>
+          <option value="LUCKYDRAW">公開抽籤</option>
+        </select>
+        <label className="sr-only" htmlFor="ev-status">
+          狀態
+        </label>
+        <select id="ev-status" value={status} onChange={(e) => setStatus(e.target.value)} className="field sm:w-44">
+          <option value="">全部狀態</option>
+          <option value="SALES_OPEN">售票中</option>
+          <option value="REGISTRATION_OPEN">抽籤報名中</option>
+          <option value="RESULT_PUBLISHED">已開獎</option>
+          <option value="PUBLISHED">已發布</option>
+        </select>
+      </form>
+
+      {Boolean(error) && <ErrorNotice error={error} />}
 
       {loading ? (
-        <div className="text-sm text-zinc-400">搜尋活動中...</div>
-      ) : events.length === 0 ? (
-        <div className="rounded-2xl border border-white/10 bg-[#12121c] p-8 text-center text-sm text-zinc-400">
-          找不到符合條件的活動。
+        <Loading>正在找活動…</Loading>
+      ) : events.length === 0 && !error ? (
+        <div className="sheet p-8 text-center">
+          <p className="font-semibold">{filtered ? '沒有符合條件的活動' : '目前還沒有活動'}</p>
+          {filtered && (
+            <button
+              className="btn btn-ghost mt-4"
+              onClick={() => {
+                setMode('');
+                setStatus('');
+                setSearch('');
+              }}
+            >
+              清除篩選
+            </button>
+          )}
         </div>
       ) : (
-        <div className="grid gap-5 md:grid-cols-2 lg:grid-cols-3">
-          {events.map((ev) => {
-            const sum = summarizeTicketTypes(ev.ticketTypes);
-            return (
-              <Link
-                key={ev.id}
-                href={`/events/${ev.id}`}
-                className="flex flex-col justify-between rounded-2xl border border-white/10 bg-[#12121c] p-5 transition hover:border-violet-500/40"
-              >
-                <div>
-                  <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
-                    <StatusBadge status={ev.allocationMode} />
-                    <StatusBadge status={ev.status} />
-                  </div>
-                  <h2 className="text-lg font-semibold text-white">{ev.title}</h2>
-                  <p className="mt-1.5 line-clamp-2 text-xs text-zinc-400">{ev.description}</p>
-                </div>
-                <div className="mt-4 space-y-1 border-t border-white/10 pt-3 text-xs text-zinc-300">
-                  <div>{formatEventDate(ev.eventDate)}</div>
-                  <div>{ev.venue}</div>
-                  <div className="flex justify-between">
-                    <span>{sum.priceText}</span>
-                    <span className="text-zinc-400">{sum.zones} 區 · 共 {sum.total} 張</span>
-                  </div>
-                </div>
-              </Link>
-            );
-          })}
+        <div className="space-y-5">
+          {events.map((ev, i) => (
+            <EventStub key={ev.id} ev={ev} serial={i + 1} />
+          ))}
         </div>
       )}
     </div>

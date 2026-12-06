@@ -34,6 +34,13 @@ const createEventSchema = z.object({
   timeoutPolicy: z.enum(['FASTPASS_WAITLIST', 'LOTTERY_POOL']).optional(),
   anchorOnChain: z.boolean().optional(),
   ticketTypes: z.array(ticketTypeSchema).min(1),
+  // SPEC §1 DepositSettings (committed by settingsHash; amounts are decimal MEC strings)
+  depositAmountMec: z.string().optional(),
+  organizerBondMec: z.string().optional(),
+  revealDeadline: z.string().optional(),
+  noShowPolicy: z.enum(['TO_ATTENDEES', 'TO_ORGANIZER']).optional(),
+  resalePriceCap: z.boolean().optional(),
+  qrRotationSec: z.number().int().optional(),
 });
 
 export function registerEventRoutes(

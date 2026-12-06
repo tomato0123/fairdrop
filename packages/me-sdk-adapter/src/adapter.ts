@@ -1,16 +1,34 @@
 import crypto from 'node:crypto';
 import type { IdentitySource, IdentityVerificationStatus } from '@fairdrop/shared';
 import { MetaEarthSDK } from 'meta-earth-js-sdk';
+import { evmToMeAddress } from './bech32.js';
 import { MeIdAdapterError } from './errors.js';
 import { deriveParticipantKey } from './participant-key.js';
 import { DEFAULT_MEID_POLICY, meetsKycPolicy, type MeIdEligibilityPolicy } from './policy.js';
+import { MeHubRestClient } from './rest-client.js';
+
+/**
+ * - sdk:  vendor meta-earth-js-sdk (original path)
+ * - rest: query the ME Hub REST API directly (no SDK; see rest-client.ts)
+ * - demo: every address is ACTIVE with a synthetic DID (explicitly tagged isDemo)
+ */
+export type MeIdMode = 'sdk' | 'demo' | 'rest';
 
 export interface MeIdAdapterConfig {
   network: 'testnet' | 'mainnet';
   expectedHubChainId: string;
   evmRpcUrl: string;
   evmChainId: number;
-  mode: 'sdk' | 'demo';
+  mode: MeIdMode;
+  /** ME Hub REST base URL (ME_HUB_REST); required for mode=rest. */
+  restUrl?: string;
+  /** Injected fetch (tests). */
+  fetchFn?: typeof fetch;
+  /**
+   * Demo only: map lower-case 0x addresses to one demo DID, to show "two wallets, one ME ID"
+   * (ME_ID_DEMO_ALIASES="0xabc=alice,0xdef=alice").
+   */
+  demoAliases?: Record<string, string>;
   participantHmacSecret: string;
   participantKeyVersion: number;
   policy?: MeIdEligibilityPolicy;
@@ -56,7 +74,30 @@ export class MeSdkIdentityAdapter {
    * Decision D6: Cross-check SDK's internal Hub endpoint network ID against env config
    * without modifying vendor/meta-earth-js-sdk source.
    */
+  private restClient: MeHubRestClient | null = null;
+
+  private getRest(): MeHubRestClient {
+    if (!this.restClient) {
+      this.restClient = new MeHubRestClient(
+        this.config.restUrl ?? '',
+        this.config.fetchFn ?? fetch,
+        this.config.timeoutMs ?? 8_000
+      );
+    }
+    return this.restClient;
+  }
+
   async assertHubNetworkMatches(): Promise<{ networkId: string; blockHeight: string }> {
+    if (this.config.mode === 'rest') {
+      const { network, blockHeight } = await this.getRest().nodeNetwork();
+      if (network !== this.config.expectedHubChainId) {
+        throw new MeIdAdapterError(
+          'NETWORK_ERROR',
+          `Hub network mismatch: expected ${this.config.expectedHubChainId}, got ${network}`
+        );
+      }
+      return { networkId: network, blockHeight: blockHeight ?? '0' };
+    }
     const sdk = await this.getSdk();
     try {
       const status = (await sdk.wallet.getNetworkStatus('hub')) as {
@@ -81,6 +122,13 @@ export class MeSdkIdentityAdapter {
   }
 
   async convert0xToMeAddress(address0x: string): Promise<string> {
+    if (this.config.mode !== 'sdk') {
+      try {
+        return evmToMeAddress(address0x);
+      } catch (err) {
+        throw new MeIdAdapterError('INVALID_ADDRESS', 'Invalid 0x address', err);
+      }
+    }
     const sdk = await this.getSdk();
     try {
       return sdk.wallet.convert0xToMeAddress(address0x);
@@ -96,7 +144,8 @@ export class MeSdkIdentityAdapter {
     const { address, addressType } = params;
 
     if (this.config.mode === 'demo') {
-      const demoDid = `demo:${address.toLowerCase()}`;
+      const alias = this.config.demoAliases?.[address.trim().toLowerCase()];
+      const demoDid = alias ? `demo:alias:${alias.trim().toLowerCase()}` : `demo:${address.toLowerCase()}`;
       return this.buildResult({
         did: demoDid,
         status: 'ACTIVE',
@@ -105,6 +154,10 @@ export class MeSdkIdentityAdapter {
         isDemo: true,
         mainAddress: address,
       });
+    }
+
+    if (this.config.mode === 'rest') {
+      return this.verifyViaRest(address.trim(), addressType);
     }
 
     const sdk = await this.getSdk();
@@ -147,6 +200,40 @@ export class MeSdkIdentityAdapter {
       isDemo: false,
       mainAddress: lookup.info.address,
       subAccount: lookup.info.subAccount,
+    });
+  }
+
+  private async verifyViaRest(
+    address: string,
+    addressType: 'eth' | 'cosmos'
+  ): Promise<VerifiedIdentityResult> {
+    let meAddr = address;
+    if (meAddr.toLowerCase().startsWith('0x')) {
+      meAddr = await this.convert0xToMeAddress(meAddr);
+    } else if (!/^me1[02-9ac-hj-np-z]{38}$/.test(meAddr.toLowerCase())) {
+      throw new MeIdAdapterError('INVALID_ADDRESS', 'Address must be 0x… or me1…');
+    }
+    // An EVM wallet normally joins an ME ID as an ETH sub-account; an eth-key main account has the
+    // same bytes, so fall back to the other lookup.
+    const info = await this.getRest().lookup(meAddr, addressType === 'eth' ? 'sub-first' : 'main-first');
+    if (!info?.did) {
+      throw new MeIdAdapterError('NOT_BOUND', 'No ME ID bound to this account');
+    }
+    const policyCheck = meetsKycPolicy(info.status, info.kycLevel, this.policy);
+    if (!policyCheck.eligible) {
+      throw new MeIdAdapterError(
+        policyCheck.reason!,
+        `ME ID failed eligibility policy (${policyCheck.reason}): status=${info.status}, kyc=${info.kycLevel}`
+      );
+    }
+    return this.buildResult({
+      did: info.did,
+      status: 'ACTIVE',
+      kycLevel: info.kycLevel || 'KYC_LEVEL_NONE',
+      source: 'ME_REST',
+      isDemo: false,
+      mainAddress: info.address,
+      subAccount: info.sub_account,
     });
   }
 

@@ -1,8 +1,11 @@
 'use client';
 
+import type { DepositRecord, DepositSettings, MyDepositsResponse } from '@fairdrop/shared';
 import Link from 'next/link';
 import { useEffect, useState } from 'react';
+import { Ball, ErrorNotice, Notice, Stamp } from '@/components/ui';
 import { apiFetch, notifyAuthChanged } from '@/lib/api';
+import { hasDeposit, mec } from '@/lib/deposits';
 
 interface VenueZone {
   ticketTypeId: string;
@@ -84,9 +87,10 @@ const REASON_LABELS: Record<string, string> = {
   QUALIFICATION_EXPIRED: '購票資格逾期未使用',
 };
 
-const STEPS = ['購票須知', '選擇票區', '選擇座位', '確認付款', '完成'] as const;
+const STEPS = ['購票須知', '選票區', '選座位', '確認付款', '完成'] as const;
+const STEP_IDS = ['notice', 'zone', 'seats', 'confirm', 'done'] as const;
 
-type Feedback = { type: 'ok' | 'err'; text: string } | null;
+type Feedback = { type: 'ok'; text: string } | { type: 'err'; error: unknown } | null;
 
 /**
  * Step-by-step purchase flow, one screen per step like common ticketing sites.
@@ -101,6 +105,8 @@ export function PurchaseWizard(props: {
   activeOrder: PendingOrderItem | null;
   issuedTickets: IssuedTicketSummary[];
   demoTools?: boolean;
+  depositSettings?: DepositSettings | null;
+  wallet?: MyDepositsResponse | null;
   onStateChanged: () => Promise<void>;
 }) {
   const {
@@ -112,6 +118,8 @@ export function PurchaseWizard(props: {
     activeOrder,
     issuedTickets,
     demoTools = false,
+    depositSettings = null,
+    wallet = null,
     onStateChanged,
   } = props;
 
@@ -171,6 +179,11 @@ export function PurchaseWizard(props: {
   else if (qualified) step = zone ? 2 : 1;
   else step = 0;
 
+  const depositOn = hasDeposit(depositSettings);
+  const myLockedDeposit: DepositRecord | undefined = wallet?.deposits.find(
+    (d) => d.eventId === eventId && d.status === 'LOCKED'
+  );
+
   async function run(label: string, action: () => Promise<Feedback>) {
     setBusy(label);
     setFeedback(null);
@@ -179,7 +192,7 @@ export function PurchaseWizard(props: {
       if (fb) setFeedback(fb);
     } catch (e) {
       await loadVenue();
-      setFeedback({ type: 'err', text: e instanceof Error ? e.message : String(e) });
+      setFeedback({ type: 'err', error: e });
     } finally {
       setBusy('');
     }
@@ -201,7 +214,7 @@ export function PurchaseWizard(props: {
       setHeartbeatPaused(false);
       await refreshAfterChange();
       if (res.record?.status === 'WAITLISTED') {
-        return { type: 'ok', text: '目前名額已滿，您已列入候補。' };
+        return { type: 'ok', text: '目前名額已滿，你已列入候補。' };
       }
       return null;
     });
@@ -222,7 +235,7 @@ export function PurchaseWizard(props: {
       setHeartbeatPaused(false);
       await refreshAfterChange();
       if (res.connectionHealth === 'ABANDONED') {
-        return { type: 'err', text: '連線中斷太久，原排隊資格已釋出，請重新購票。' };
+        return { type: 'err', error: new Error('連線中斷太久，原排隊資格已釋出，請重新購票。') };
       }
       return { type: 'ok', text: '已重新連線，排隊資格保留不變。' };
     });
@@ -233,7 +246,7 @@ export function PurchaseWizard(props: {
       setSelectedSeats([]);
       setZoneId('');
       await refreshAfterChange();
-      return { type: 'ok', text: '已放棄本次購票，名額已讓給下一位。' };
+      return { type: 'ok', text: '已放棄這次購票，名額讓給下一位。' };
     });
 
   const reserveSeats = () =>
@@ -263,7 +276,9 @@ export function PurchaseWizard(props: {
         body: JSON.stringify({ outcome }),
       });
       await refreshAfterChange();
-      return outcome === 'FAILED' ? { type: 'err', text: '付款未成功，請再試一次或取消訂單。' } : null;
+      return outcome === 'FAILED'
+        ? { type: 'err', error: new Error('付款沒有成功，請再試一次或取消訂單。') }
+        : null;
     });
 
   const cancelOrder = () =>
@@ -272,7 +287,10 @@ export function PurchaseWizard(props: {
       await apiFetch(`/api/orders/${activeOrder.id}/cancel`, { method: 'POST', body: JSON.stringify({}) });
       setZoneId('');
       await refreshAfterChange();
-      return { type: 'ok', text: '訂單已取消，座位已釋出。' };
+      return {
+        type: 'ok',
+        text: depositOn ? '訂單已取消，座位已釋出，押金退回你的模擬餘額。' : '訂單已取消，座位已釋出。',
+      };
     });
 
   const runDemoScenario = (
@@ -307,298 +325,389 @@ export function PurchaseWizard(props: {
   const connectionLost =
     inWaitingRoom && (queueView?.connectionHealth === 'GRACE_PERIOD_RECOVERABLE' || heartbeatPaused);
 
-  const card = 'rounded-2xl border border-white/10 bg-[#12121c] p-6';
-  const primaryBtn =
-    'rounded-xl bg-blue-600 px-6 py-3 text-sm font-semibold text-white hover:bg-blue-500 disabled:cursor-not-allowed disabled:opacity-40';
-  const ghostBtn =
-    'rounded-xl border border-white/20 px-4 py-2.5 text-sm text-zinc-200 hover:bg-white/10 disabled:opacity-40';
+  // Group seats by row so the map reads like a venue, not a grid of chips.
+  const rows = new Map<string, VenueSeatItem[]>();
+  for (const s of zoneSeats) {
+    const key = s.rowLabel || '';
+    rows.set(key, [...(rows.get(key) ?? []), s]);
+  }
+
+  const depositLine =
+    depositOn && depositSettings ? (
+      <div className="rounded-lg border border-ball/50 bg-ball-soft p-3 text-[0.925rem]" data-testid="order-deposit-notice">
+        {myLockedDeposit ? (
+          <>
+            押金 <strong>{mec(myLockedDeposit.amountMec)}</strong> 已鎖定（Demo 模擬），入場核銷後退回。
+          </>
+        ) : (
+          <>
+            下單時會鎖定 <strong>{mec(depositSettings.depositAmountMec)}</strong> 押金（Demo 模擬），入場核銷後退回；沒到場會沒收。
+          </>
+        )}
+        {wallet && (
+          <span className="mt-0.5 block text-ink-soft">
+            目前模擬餘額{' '}
+            <span className="num text-[1.05rem] font-semibold text-ink" data-testid="demo-balance">
+              {mec(wallet.demoBalanceMec)}
+            </span>
+          </span>
+        )}
+      </div>
+    ) : null;
 
   return (
-    <div className="space-y-5">
-      {/* Stepper */}
-      <ol className="grid grid-cols-5 gap-1 text-center text-[11px] sm:text-xs">
-        {STEPS.map((label, i) => (
-          <li key={label} className="space-y-1.5">
-            <div
-              className={`h-1.5 rounded-full ${
-                i < step || step === STEPS.length - 1 ? 'bg-emerald-500' : i === step ? 'bg-blue-500' : 'bg-white/10'
-              }`}
-            />
-            <div className={i === step ? 'font-semibold text-white' : i < step ? 'text-emerald-300' : 'text-zinc-500'}>
-              {i + 1}. {label}
-            </div>
-          </li>
-        ))}
+    <div className="space-y-6">
+      {/* Stepper: numbered draw balls */}
+      <ol className="grid grid-cols-5 gap-1" aria-label="購票步驟">
+        {STEPS.map((label, i) => {
+          const done = i < step || step === STEPS.length - 1;
+          const current = i === step;
+          return (
+            <li
+              key={label}
+              className="relative flex flex-col items-center gap-1.5 text-center"
+              aria-current={current ? 'step' : undefined}
+              data-testid={`buy-progress-${STEP_IDS[i]}`}
+            >
+              {i < STEPS.length - 1 && (
+                <span
+                  className={`absolute left-[calc(50%+1.2rem)] right-[calc(-50%+1.2rem)] top-[0.85rem] border-t-2 ${
+                    i < step ? 'border-ink' : 'border-dashed border-rule'
+                  }`}
+                  aria-hidden
+                />
+              )}
+              <Ball n={done && !current ? '✓' : i + 1} c={current ? 'yellow' : done ? 'ink' : 'mute'} size="sm" className="relative" />
+              <span className={`text-[0.8rem] leading-tight sm:text-[0.875rem] ${current ? 'font-bold text-ink' : 'text-ink-soft'}`}>
+                {label}
+              </span>
+            </li>
+          );
+        })}
       </ol>
 
-      {feedback && (
-        <div
-          className={`rounded-xl border p-3.5 text-sm ${
-            feedback.type === 'ok'
-              ? 'border-emerald-500/30 bg-emerald-500/10 text-emerald-200'
-              : 'border-rose-500/30 bg-rose-500/10 text-rose-200'
-          }`}
-        >
-          {feedback.text}
-        </div>
+      {feedback?.type === 'ok' && <Notice tone="ok">{feedback.text}</Notice>}
+      {feedback?.type === 'err' && (
+        <ErrorNotice
+          error={feedback.error}
+          fallbackNext={{ label: '回活動頁', href: `/events/${eventId}` }}
+        />
       )}
 
       {/* Step 1: notice / queue */}
       {step === 0 && (
-        <div className={`${card} space-y-5`}>
+        <section className="sheet space-y-5 p-5 sm:p-7" data-testid="buy-step-notice">
           {inWaitingRoom ? (
-            <div className="space-y-4 py-6 text-center">
-              <div className="mx-auto h-10 w-10 animate-spin rounded-full border-4 border-sky-500/30 border-t-sky-400" />
-              <div className="text-lg font-semibold text-white">排隊中</div>
-              <p className="text-sm text-zinc-300">
+            <div className="space-y-4 py-6 text-center" data-testid="buy-waiting-room">
+              <div className="flex justify-center gap-2" aria-hidden>
+                <Ball n="" c="blue" size="sm" className="animate-bounce [animation-delay:-0.3s]" />
+                <Ball n="" size="sm" className="animate-bounce [animation-delay:-0.15s]" />
+                <Ball n="" c="red" size="sm" className="animate-bounce" />
+              </div>
+              <h2 className="t-title text-2xl">排隊中</h2>
+              <p className="text-ink-soft">
                 {connectionLost
-                  ? '連線不穩定，正在為您保留排隊資格，請勿關閉頁面。'
-                  : '輪到您時會自動進入選位，請保持此頁面開啟，不要重新整理。'}
+                  ? '連線不穩定，正在幫你保留排隊資格，請不要關閉頁面。'
+                  : '輪到你時會自動進入選位。請保持這個頁面開啟，不用重新整理。'}
               </p>
               {connectionLost && (
-                <button disabled={Boolean(busy)} onClick={reconnect} className={ghostBtn}>
+                <button disabled={Boolean(busy)} onClick={reconnect} className="btn btn-primary">
                   重新連線
                 </button>
               )}
               <div>
-                <button onClick={leaveQueue} disabled={Boolean(busy)} className="text-xs text-zinc-500 underline hover:text-rose-300">
+                <button onClick={leaveQueue} disabled={Boolean(busy)} className="link-quiet">
                   放棄排隊
                 </button>
               </div>
             </div>
           ) : queueView?.status === 'WAITLISTED' ? (
             <div className="space-y-3 py-6 text-center">
-              <div className="text-lg font-semibold text-amber-200">目前名額已滿，您已列入候補</div>
-              <p className="text-sm text-zinc-300">有人取消或逾時未付款時，系統會依序自動遞補，並發送站內通知給您。</p>
-              <button onClick={leaveQueue} disabled={Boolean(busy)} className="text-xs text-zinc-500 underline hover:text-rose-300">
+              <h2 className="t-title text-2xl">名額已滿，你在候補名單上</h2>
+              <p className="text-ink-soft">有人取消或逾時沒付款時，系統會依序遞補，並傳站內通知給你。</p>
+              <button onClick={leaveQueue} disabled={Boolean(busy)} className="link-quiet">
                 取消候補
               </button>
             </div>
           ) : (
             <>
               <div>
-                <h2 className="text-lg font-bold text-white">購票須知</h2>
-                <p className="mt-1 text-sm text-zinc-400">{eventTitle}</p>
+                <h2 className="t-title text-2xl">購票須知</h2>
+                <p className="mt-1 text-ink-soft">{eventTitle}</p>
               </div>
               {queueView?.status === 'ABANDONED' && (
-                <div className="rounded-xl border border-rose-500/30 bg-rose-500/10 p-3 text-sm text-rose-200">
-                  上次排隊連線中斷太久，資格已釋出，可以重新購票。
-                </div>
+                <Notice tone="warn">上次排隊連線中斷太久，資格已釋出。可以重新開始購票。</Notice>
               )}
-              <ul className="list-disc space-y-1.5 pl-5 text-sm text-zinc-300">
-                <li>每個身分（ME ID）每場活動只有一次購票機會，重複帳號不會增加機會。</li>
-                <li>依送出順序公平分配；本頁不顯示排隊序號，也不會顯示假的等待進度。</li>
-                <li>選好座位後會為您保留 {paymentTtlMin} 分鐘，期間關閉頁面也不會失去座位；逾時未付款會自動釋出。</li>
-                <li>每個票區都有每人限購張數，選位時會提示。</li>
-                <li>示範環境的付款為模擬流程，不會產生真實扣款。</li>
+              <ul className="prose-w space-y-2 text-ink">
+                {[
+                  '每個人（ME ID）在每場活動只有一次購票機會，多開帳號不會增加機會。',
+                  '依送出順序公平分配。頁面不顯示排隊序號，也不會有假的進度條。',
+                  `選好座位後保留 ${paymentTtlMin} 分鐘給你付款，期間關閉頁面也不會失去座位；逾時沒付款會自動釋出。`,
+                  '每個票區都有每人限購張數，選位時會提醒。',
+                  ...(depositOn && depositSettings
+                    ? [`下單時會鎖定 ${mec(depositSettings.depositAmountMec)} 押金（Demo 模擬），入場後退回，沒到場會沒收。`]
+                    : []),
+                  '示範環境的付款是模擬的，不會扣款。',
+                ].map((t) => (
+                  <li key={t} className="flex gap-3">
+                    <span className="mt-[0.6rem] h-1.5 w-1.5 flex-none rounded-full bg-ink" aria-hidden />
+                    <span>{t}</span>
+                  </li>
+                ))}
               </ul>
-              <label className="flex items-center gap-2 text-sm text-zinc-200">
-                <input type="checkbox" checked={agreed} onChange={(e) => setAgreed(e.target.checked)} className="h-4 w-4" />
-                我已閱讀並同意以上購票須知
+              <label className="flex cursor-pointer items-center gap-3 rounded-lg border border-rule p-3 font-semibold">
+                <input
+                  type="checkbox"
+                  className="check"
+                  checked={agreed}
+                  onChange={(e) => setAgreed(e.target.checked)}
+                  data-testid="buy-agree"
+                />
+                我已閱讀並同意購票須知
               </label>
               <div className="flex flex-wrap items-center gap-3">
-                <button disabled={!agreed || !salesOpen || Boolean(busy)} onClick={() => joinQueue(false)} className={primaryBtn}>
-                  {busy === 'join' ? '正在為您安排購票資格…' : '開始購票'}
+                <button
+                  disabled={!agreed || !salesOpen || Boolean(busy)}
+                  onClick={() => joinQueue(false)}
+                  className="btn btn-primary btn-lg"
+                  data-testid="buy-start"
+                >
+                  {busy === 'join' ? '正在安排購票資格…' : '開始購票'}
                 </button>
-                {!salesOpen && <span className="text-xs text-amber-300">尚未開賣</span>}
+                {!salesOpen && <span className="tag" data-tone="warn">尚未開賣</span>}
               </div>
             </>
           )}
-        </div>
+        </section>
       )}
 
       {/* Step 2: choose zone */}
       {step === 1 && venue && (
-        <div className={`${card} space-y-4`}>
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <h2 className="text-lg font-bold text-white">選擇票區</h2>
-            <span className="text-xs text-zinc-500">{venue.venueName}</span>
+        <section className="sheet space-y-4 p-5 sm:p-7" data-testid="buy-step-zone">
+          <div className="flex flex-wrap items-baseline justify-between gap-2">
+            <h2 className="t-title text-2xl">選票區</h2>
+            <span className="text-[0.875rem] text-ink-soft">{venue.venueName}</span>
           </div>
-          <div className="space-y-2.5">
+          <div className="space-y-3">
             {venue.zones.map((z) => {
               const soldOut = z.availableCount === 0;
               return (
                 <button
                   key={z.ticketTypeId}
                   disabled={soldOut}
+                  data-testid="zone-option"
+                  data-zone-code={z.zoneCode}
                   onClick={() => {
                     setZoneId(z.ticketTypeId);
                     setSelectedSeats([]);
                     setFeedback(null);
                   }}
-                  className="flex w-full items-center justify-between gap-3 rounded-xl border border-white/10 bg-black/30 px-4 py-3.5 text-left transition hover:border-blue-400/60 hover:bg-blue-500/5 disabled:cursor-not-allowed disabled:opacity-40"
+                  className="grid w-full grid-cols-[1fr_auto] items-center gap-3 rounded-xl border-[1.5px] border-rule bg-stub px-4 py-3.5 text-left transition hover:border-ink disabled:cursor-not-allowed disabled:opacity-45"
                 >
                   <div>
-                    <div className="text-sm font-semibold text-white">{z.zoneName}</div>
-                    <div className="mt-0.5 text-xs text-zinc-400">每人限購 {z.maxPerUser} 張</div>
+                    <div className="font-semibold">{z.zoneName}</div>
+                    <div className="text-[0.875rem] text-ink-soft">每人限購 {z.maxPerUser} 張</div>
                   </div>
                   <div className="text-right">
-                    <div className="text-sm font-semibold text-violet-300">NT$ {Number(z.price).toLocaleString()}</div>
-                    <div className={`text-xs ${soldOut ? 'text-rose-400' : 'text-emerald-300'}`}>
-                      {soldOut ? '已售完' : `剩餘 ${z.availableCount}`}
+                    <div className="num text-[1.35rem] font-bold">NT$ {Number(z.price).toLocaleString()}</div>
+                    <div className={`text-[0.875rem] ${soldOut ? 'font-semibold text-stamp' : 'text-refund'}`}>
+                      {soldOut ? '已售完' : `剩 ${z.availableCount} 席`}
                     </div>
                   </div>
                 </button>
               );
             })}
           </div>
-          <button onClick={leaveQueue} disabled={Boolean(busy)} className="text-xs text-zinc-500 underline hover:text-rose-300">
-            放棄本次購票
+          <button onClick={leaveQueue} disabled={Boolean(busy)} className="link-quiet" data-testid="buy-leave">
+            放棄這次購票
           </button>
-        </div>
+        </section>
       )}
 
       {/* Step 3: choose seats */}
       {step === 2 && zone && (
-        <div className={`${card} space-y-5`}>
-          <div className="flex flex-wrap items-center justify-between gap-2">
+        <section className="sheet space-y-5 p-5 sm:p-7" data-testid="buy-step-seats">
+          <div className="flex flex-wrap items-start justify-between gap-3">
             <div>
-              <h2 className="text-lg font-bold text-white">選擇座位 · {zone.zoneName}</h2>
-              <p className="mt-0.5 text-xs text-zinc-400">
-                NT$ {Number(zone.price).toLocaleString()} · 每人限購 {zone.maxPerUser} 張
+              <h2 className="t-title text-2xl">選座位</h2>
+              <p className="mt-0.5 text-ink-soft">
+                {zone.zoneName}，<span className="num text-[1.05rem]">NT$ {Number(zone.price).toLocaleString()}</span>，每人限購 {zone.maxPerUser} 張
               </p>
             </div>
             <div className="flex gap-2">
-              <button onClick={loadVenue} className="rounded-lg border border-white/15 px-2.5 py-1 text-xs text-zinc-300 hover:bg-white/10">
-                重新整理
+              <button onClick={loadVenue} className="btn btn-ghost btn-sm">
+                更新座位
               </button>
               <button
                 onClick={() => {
                   setZoneId('');
                   setSelectedSeats([]);
                 }}
-                className="rounded-lg border border-white/15 px-2.5 py-1 text-xs text-zinc-300 hover:bg-white/10"
+                className="btn btn-ghost btn-sm"
+                data-testid="seats-change-zone"
               >
-                ← 換票區
+                換票區
               </button>
             </div>
           </div>
 
-          <div className="mx-auto max-w-xl rounded-b-3xl border-x border-b border-violet-400/40 bg-gradient-to-b from-violet-600/35 to-indigo-900/20 py-2.5 text-center text-xs font-bold tracking-[0.25em] text-violet-200">
-            STAGE 舞台
+          <div className="mx-auto max-w-lg rounded-b-[2rem] bg-ink py-2.5 text-center text-[0.875rem] tracking-[0.4em] text-white">
+            舞台
           </div>
 
-          <div className="flex flex-wrap items-center gap-4 text-xs text-zinc-400">
-            <Legend cls="border-emerald-400 bg-emerald-500/30" label="可選" />
-            <Legend cls="border-violet-300 bg-violet-600" label="已選" />
-            <Legend cls="border-zinc-500 bg-zinc-600/40" label="不可選" />
+          <div className="flex flex-wrap items-center justify-center gap-5 text-[0.875rem] text-ink-soft">
+            <Legend state="free" label="可選" />
+            <Legend state="picked" label="已選" />
+            <Legend state="taken" label="不可選" />
           </div>
 
-          <div className="grid grid-cols-5 gap-2 sm:grid-cols-10">
-            {zoneSeats.map((seat) => {
-              const picked = selectedSeats.includes(seat.seatId);
-              const unavailable = seat.status !== 'AVAILABLE';
-              const cls = unavailable
-                ? 'border-zinc-600/50 bg-zinc-700/30 text-zinc-500 cursor-not-allowed'
-                : picked
-                  ? 'border-violet-300 bg-violet-600 text-white font-bold shadow-md shadow-violet-500/30'
-                  : 'border-emerald-500/40 bg-emerald-500/15 text-emerald-200 hover:bg-emerald-500/30';
-              return (
-                <button
-                  key={seat.seatId}
-                  type="button"
-                  disabled={unavailable}
-                  onClick={() => toggleSeat(seat)}
-                  title={`${seat.zoneName} ${seat.seatId}`}
-                  className={`rounded-lg border py-2.5 text-center font-mono text-[11px] transition ${cls}`}
-                >
-                  {seat.seatId}
-                </button>
-              );
-            })}
+          <div className="space-y-2">
+            {[...rows.entries()].map(([row, seats]) => (
+              <div key={row} className="flex items-center gap-2">
+                {row && <span className="num w-6 flex-none text-center text-[0.95rem] text-ink-soft">{row}</span>}
+                <div className="grid flex-1 grid-cols-5 gap-1.5 sm:grid-cols-10">
+                  {seats.map((seat) => {
+                    const picked = selectedSeats.includes(seat.seatId);
+                    const unavailable = seat.status !== 'AVAILABLE';
+                    return (
+                      <button
+                        key={seat.seatId}
+                        type="button"
+                        disabled={unavailable}
+                        aria-pressed={picked}
+                        onClick={() => toggleSeat(seat)}
+                        aria-label={`${seat.zoneName} ${seat.seatId}${unavailable ? '（不可選）' : ''}`}
+                        className="seat"
+                        data-testid={`seat-${seat.seatId}`}
+                        data-seat-status={seat.status}
+                      >
+                        {seat.seatId}
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+            ))}
           </div>
-          <p className="text-[11px] text-zinc-500">{venue?.disclaimer}</p>
+          <p className="text-[0.8rem] text-ink-soft">{venue?.disclaimer}</p>
 
-          <div className="sticky bottom-3 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-white/15 bg-[#181826]/95 p-4 backdrop-blur">
-            <div className="text-sm text-zinc-200">
-              {seatHint ? (
-                <span className="text-rose-300">{seatHint}</span>
-              ) : selectedSeats.length === 0 ? (
-                <span className="text-zinc-400">請點選座位</span>
-              ) : (
-                <>
-                  座位 <strong className="font-mono text-white">{selectedSeats.join('、')}</strong> · 共{' '}
-                  {selectedSeats.length} 張 · NT$ {(Number(zone.price) * selectedSeats.length).toLocaleString()}
-                </>
-              )}
+          <div className="sticky bottom-3 z-10 space-y-3 rounded-xl border border-rule bg-stub/95 p-4 shadow-[0_12px_30px_-18px_rgb(26_34_56/0.5)] backdrop-blur">
+            {depositLine}
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <div className="min-w-0 text-ink" aria-live="polite">
+                {seatHint ? (
+                  <span className="font-semibold text-stamp">{seatHint}</span>
+                ) : selectedSeats.length === 0 ? (
+                  <span className="text-ink-soft">點選座位，最多 {zone.maxPerUser} 個</span>
+                ) : (
+                  <>
+                    <span className="num text-[1.15rem] font-bold">{selectedSeats.join('、')}</span>
+                    <span className="ml-2 text-ink-soft">
+                      共 {selectedSeats.length} 張，
+                      <span className="num text-[1.1rem] text-ink">NT$ {(Number(zone.price) * selectedSeats.length).toLocaleString()}</span>
+                    </span>
+                  </>
+                )}
+              </div>
+              <button
+                disabled={selectedSeats.length === 0 || Boolean(busy)}
+                onClick={reserveSeats}
+                className="btn btn-primary btn-lg"
+                data-testid="seats-confirm"
+              >
+                {busy === 'reserve' ? '正在保留座位…' : '保留座位，下一步'}
+              </button>
             </div>
-            <button disabled={selectedSeats.length === 0 || Boolean(busy)} onClick={reserveSeats} className={primaryBtn}>
-              {busy === 'reserve' ? '正在保留座位…' : '下一步：確認訂單'}
-            </button>
           </div>
-        </div>
+        </section>
       )}
 
-      {/* Step 4: confirm & pay */}
+      {/* Step 4: confirm & pay — rendered as the ticket you are about to get */}
       {step === 3 && activeOrder && (
-        <div className={`${card} space-y-5`}>
-          <div className="flex flex-wrap items-start justify-between gap-3">
-            <div>
-              <h2 className="text-lg font-bold text-white">確認訂單並付款</h2>
-              <p className="mt-0.5 text-xs text-zinc-400">保留期間關閉頁面也不會失去座位。</p>
-            </div>
-            {activeOrder.status === 'PENDING' && (
-              <div className="rounded-xl border border-amber-300/40 bg-amber-500/10 px-4 py-2 text-center">
-                <div className="text-[11px] text-amber-200/80">付款剩餘時間</div>
-                <div className="font-mono text-xl font-bold text-amber-200">{mmss}</div>
+        <section className="space-y-5" data-testid="buy-step-confirm">
+          <div className="stub overflow-hidden">
+            <div className="flex flex-wrap items-start justify-between gap-4 p-5 sm:p-7">
+              <div>
+                <h2 className="t-title text-2xl">確認訂單並付款</h2>
+                <p className="mt-1 text-ink-soft">座位已為你保留，關閉頁面也不會失去。</p>
               </div>
-            )}
+              {activeOrder.status === 'PENDING' && (
+                <div className="rounded-xl bg-ball-soft px-4 py-2 text-center" role="timer" aria-label={`付款剩餘 ${mmss}`}>
+                  <div className="text-[0.8rem] text-ball-ink">付款剩餘時間</div>
+                  <div className="num text-[2rem] font-bold leading-none text-ink" data-testid="pay-countdown">
+                    {mmss}
+                  </div>
+                </div>
+              )}
+            </div>
+            <dl className="perf kv px-5 py-5 sm:px-7">
+              <dt>活動</dt>
+              <dd>{eventTitle}</dd>
+              <dt>票區</dt>
+              <dd>{activeOrder.zoneName ?? '一般票區'}</dd>
+              <dt>座位</dt>
+              <dd className="num text-[1.2rem] font-bold">{activeOrder.seatIds?.join('、') || `${activeOrder.quantity} 席`}</dd>
+              <dt>張數</dt>
+              <dd>{activeOrder.quantity} 張</dd>
+              <dt>付款方式</dt>
+              <dd>模擬付款（示範環境，不會扣款）</dd>
+              <dt className="self-center">應付金額</dt>
+              <dd className="num text-[1.8rem] font-bold leading-tight">NT$ {(activeOrder.totalAmountCents / 100).toLocaleString()}</dd>
+            </dl>
           </div>
 
-          <dl className="divide-y divide-white/10 rounded-xl border border-white/10 bg-black/30 text-sm">
-            <Row label="活動" value={eventTitle} />
-            <Row label="票區" value={activeOrder.zoneName ?? '一般票區'} />
-            <Row label="座位" value={activeOrder.seatIds?.join('、') || `${activeOrder.quantity} 席`} mono />
-            <Row label="張數" value={`${activeOrder.quantity} 張`} />
-            <Row label="應付金額" value={`NT$ ${(activeOrder.totalAmountCents / 100).toLocaleString()}`} strong />
-            <Row label="付款方式" value="模擬付款（示範環境，不會扣款）" />
-          </dl>
+          {depositLine}
 
           {activeOrder.status === 'FAILED' && (
-            <div className="rounded-xl border border-rose-500/30 bg-rose-500/10 p-3 text-sm text-rose-200">
-              付款未成功。座位仍為您保留到期限結束，您可以取消訂單讓給其他人。
-            </div>
+            <Notice tone="err" title="付款沒有成功">
+              座位仍保留到期限結束。你可以再試一次，或取消訂單讓給其他人。
+            </Notice>
           )}
 
-          <div className="flex flex-wrap gap-3">
+          <div className="flex flex-wrap items-center gap-4">
             {activeOrder.status === 'PENDING' && (
-              <button disabled={Boolean(busy)} onClick={() => pay('SUCCESS')} className={primaryBtn}>
+              <button disabled={Boolean(busy)} onClick={() => pay('SUCCESS')} className="btn btn-primary btn-lg" data-testid="pay-confirm">
                 {busy === 'pay' ? '付款處理中…' : `確認付款 NT$ ${(activeOrder.totalAmountCents / 100).toLocaleString()}`}
               </button>
             )}
-            <button disabled={Boolean(busy)} onClick={cancelOrder} className={ghostBtn}>
+            <button disabled={Boolean(busy)} onClick={cancelOrder} className="btn btn-ghost" data-testid="order-cancel">
               取消訂單
             </button>
           </div>
-        </div>
+        </section>
       )}
 
       {/* Step 5: done */}
       {step === 4 && (
-        <div className={`${card} space-y-4 text-center`}>
-          <div className="mx-auto flex h-12 w-12 items-center justify-center rounded-full bg-emerald-500/20 text-2xl text-emerald-300">
-            ✓
+        <section className="stub overflow-hidden text-center" data-testid="buy-step-done">
+          <div className="space-y-3 p-6 sm:p-8">
+            <Stamp tone="green" large>
+              購票完成
+            </Stamp>
+            <h2 className="t-title pt-2 text-2xl">{eventTitle}</h2>
+            <p className="num text-[1.4rem] font-bold">
+              {[...issuedTickets]
+                .sort((a, b) => (a.seatId ?? '').localeCompare(b.seatId ?? ''))
+                .map((t) => [t.zoneName, t.seatId].filter(Boolean).join(' '))
+                .filter(Boolean)
+                .join('、') || `${issuedTickets.length} 張票`}
+            </p>
           </div>
-          <h2 className="text-lg font-bold text-white">購票完成</h2>
-          <p className="text-sm text-zinc-300">
-            {eventTitle}
-            <br />
-            {[...issuedTickets]
-              .sort((a, b) => (a.seatId ?? '').localeCompare(b.seatId ?? ''))
-              .map((t) => [t.zoneName, t.seatId].filter(Boolean).join(' '))
-              .filter(Boolean)
-              .join('、') || `${issuedTickets.length} 張票`}
-          </p>
-          <p className="text-xs text-zinc-500">入場 QR Code 在「我的票券」，入場前再打開即可。</p>
-          <div className="flex justify-center gap-3">
-            <Link href="/my/tickets" className="rounded-xl bg-violet-600 px-5 py-2.5 text-sm font-semibold text-white hover:bg-violet-500">
-              查看我的票券
-            </Link>
-            <Link href={`/events/${eventId}`} className={ghostBtn}>
-              回活動頁
-            </Link>
+          <div className="perf space-y-4 px-6 py-6">
+            <p className="text-ink-soft">
+              入場 QR Code 在「我的票券」，入場前再打開即可。
+              {depositOn ? '入場核銷後押金會自動退回。' : ''}
+            </p>
+            <div className="flex flex-wrap justify-center gap-3">
+              <Link href="/my/tickets" className="btn btn-primary btn-lg" data-testid="view-tickets">
+                查看我的票券
+              </Link>
+              <Link href={`/events/${eventId}`} className="btn btn-ghost btn-lg">
+                回活動頁
+              </Link>
+            </div>
           </div>
-        </div>
+        </section>
       )}
 
       {/* Demo tools drawer (demo mode + ?demo=1 only) */}
@@ -606,23 +715,25 @@ export function PurchaseWizard(props: {
         <>
           <button
             onClick={() => setDrawerOpen((o) => !o)}
-            className="fixed bottom-5 right-5 z-40 rounded-full border border-violet-400/50 bg-violet-700 px-4 py-2.5 text-xs font-semibold text-white shadow-lg shadow-violet-900/40 hover:bg-violet-600"
+            aria-expanded={drawerOpen}
+            className="btn btn-primary fixed bottom-5 right-5 z-40 rounded-full shadow-lg"
+            data-testid="demo-tools-toggle"
           >
             {drawerOpen ? '關閉 Demo 工具' : 'Demo 工具'}
           </button>
           {drawerOpen && (
-            <aside className="fixed bottom-20 right-5 z-40 max-h-[75vh] w-[min(380px,calc(100vw-2.5rem))] space-y-4 overflow-y-auto rounded-2xl border border-violet-500/40 bg-[#0f0f1a] p-4 text-xs text-zinc-300 shadow-2xl">
+            <aside className="sheet fixed bottom-20 right-5 z-40 max-h-[75vh] w-[min(380px,calc(100vw-2.5rem))] space-y-4 overflow-y-auto p-4 text-[0.875rem] shadow-2xl">
               <div>
-                <div className="text-sm font-bold text-violet-200">Demo 工具（評審／展示用）</div>
-                <p className="mt-0.5 text-[11px] text-zinc-500">快轉計時、模擬人潮與例外情況。一般購票者看不到這個面板。</p>
+                <div className="font-bold">Demo 工具（展示用）</div>
+                <p className="mt-0.5 text-[0.8rem] text-ink-soft">快轉計時、模擬人潮與例外情況。一般購票者看不到這個面板。</p>
               </div>
 
               <section className="space-y-2">
-                <div className="font-semibold text-zinc-200">排隊等候室與斷線</div>
+                <div className="font-semibold">排隊等候室與斷線</div>
                 {queueView && (
-                  <div className="rounded-lg bg-black/40 p-2 font-mono text-[11px] text-zinc-400">
-                    狀態 {queueView.status} · 連線 {heartbeatPaused ? 'PAUSED' : queueView.connectionHealth}
-                    {queueView.connectionHealth === 'GRACE_PERIOD_RECOVERABLE' && ` · 寬限剩 ${queueView.remainingGraceSec}s`}
+                  <div className="rounded-lg bg-paper p-2 text-[0.8rem] text-ink-soft">
+                    狀態 {queueView.status}，連線 {heartbeatPaused ? 'PAUSED' : queueView.connectionHealth}
+                    {queueView.connectionHealth === 'GRACE_PERIOD_RECOVERABLE' && `，寬限剩 ${queueView.remainingGraceSec}s`}
                     <br />
                     心跳逾時 {queueView.heartbeatTimeoutSec}s ＋ 寬限 {queueView.gracePeriodSec}s（僅排隊階段）
                   </div>
@@ -647,7 +758,7 @@ export function PurchaseWizard(props: {
               </section>
 
               <section className="space-y-2">
-                <div className="font-semibold text-zinc-200">人潮、付款與逾時</div>
+                <div className="font-semibold">人潮、付款與逾時</div>
                 <div className="grid grid-cols-2 gap-2">
                   <DemoButton disabled={Boolean(busy)} onClick={() => runDemoScenario('SEED_CROWD')}>
                     生成搶票人潮＋候補
@@ -658,27 +769,24 @@ export function PurchaseWizard(props: {
                   <DemoButton disabled={Boolean(busy) || activeOrder?.status !== 'PENDING'} onClick={() => runDemoScenario('EXPIRE_MY_PENDING_ORDER')}>
                     快轉付款逾時
                   </DemoButton>
-                  <Link
-                    href="/my/profile"
-                    className="rounded-lg border border-white/15 bg-black/35 px-2.5 py-2 text-center text-zinc-200 hover:border-violet-400/50"
-                  >
-                    切換示範帳號 →
+                  <Link href="/my/profile" className="btn btn-ghost btn-sm">
+                    切換示範帳號
                   </Link>
                 </div>
               </section>
 
               {venue && venue.releaseLogs.length > 0 && (
                 <section className="space-y-2">
-                  <div className="font-semibold text-zinc-200">名額／座位釋出紀錄</div>
+                  <div className="font-semibold">名額與座位釋出紀錄</div>
                   {venue.releaseLogs.map((log) => (
-                    <div key={log.id} className="rounded-lg border border-white/5 bg-black/30 p-2 text-[11px]">
-                      <div className="flex justify-between gap-2 text-zinc-200">
-                        <span>{REASON_LABELS[log.reason] ?? log.reason}</span>
-                        <span className="font-mono text-zinc-500">{new Date(log.releasedAtIso).toLocaleTimeString('zh-TW')}</span>
+                    <div key={log.id} className="rounded-lg bg-paper p-2 text-[0.8rem]">
+                      <div className="flex justify-between gap-2">
+                        <span className="font-semibold">{REASON_LABELS[log.reason] ?? log.reason}</span>
+                        <span className="num text-ink-soft">{new Date(log.releasedAtIso).toLocaleTimeString('zh-TW')}</span>
                       </div>
-                      <div className="text-zinc-400">
-                        {log.seatIds.length > 0 ? `座位 ${log.seatIds.join('、')} · ` : ''}
-                        {log.zoneName ? `${log.zoneName} · ` : ''}
+                      <div className="text-ink-soft">
+                        {log.seatIds.length > 0 ? `座位 ${log.seatIds.join('、')}，` : ''}
+                        {log.zoneName ? `${log.zoneName}，` : ''}
                         {log.promotedParticipantRef ? '已自動遞補候補者' : '名額回到可售池'}
                       </div>
                     </div>
@@ -693,33 +801,18 @@ export function PurchaseWizard(props: {
   );
 }
 
-function Legend({ cls, label }: { cls: string; label: string }) {
+function Legend({ state, label }: { state: 'free' | 'picked' | 'taken'; label: string }) {
   return (
     <span className="inline-flex items-center gap-1.5">
-      <span className={`h-3 w-3 rounded border ${cls}`} />
+      <span className={`seat seat-legend inline-block h-4 w-5 ${state === 'picked' ? 'seat-picked' : state === 'taken' ? 'seat-taken' : ''}`} aria-hidden />
       {label}
     </span>
   );
 }
 
-function Row({ label, value, mono, strong }: { label: string; value: string; mono?: boolean; strong?: boolean }) {
-  return (
-    <div className="flex justify-between gap-4 px-4 py-2.5">
-      <dt className="text-zinc-400">{label}</dt>
-      <dd className={`text-right ${mono ? 'font-mono' : ''} ${strong ? 'text-base font-bold text-white' : 'text-zinc-100'}`}>
-        {value}
-      </dd>
-    </div>
-  );
-}
-
 function DemoButton(props: { disabled?: boolean; onClick: () => void; children: React.ReactNode }) {
   return (
-    <button
-      disabled={props.disabled}
-      onClick={props.onClick}
-      className="rounded-lg border border-white/15 bg-black/35 px-2.5 py-2 text-left text-zinc-200 hover:border-violet-400/50 disabled:opacity-40"
-    >
+    <button disabled={props.disabled} onClick={props.onClick} className="btn btn-ghost btn-sm justify-start text-left">
       {props.children}
     </button>
   );
