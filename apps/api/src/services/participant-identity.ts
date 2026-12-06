@@ -18,7 +18,10 @@ import type { AuthStore, VerifiedIdentityRecord } from '../lib/auth-store.js';
  *   ME ID check succeeds for that user's session wallet (identity routes, or lazily on first use).
  * - Events with requireMeId=true refuse users without a verified ME ID (ME_ID_REQUIRED).
  * - Events with requireMeId=false use the ME ID key when one is already on file, otherwise fall back to
- *   the per-user key (no network lookup for those events).
+ *   the per-user key (no network lookup for those events). The first key a user gets in such an event
+ *   sticks for that event: verifying an ME ID afterwards must not hand the same wallet a second key
+ *   (and with it a second lottery entry, queue slot and purchase limit). Two different wallets can
+ *   still end up with two keys there, which is why one-person-one-entry needs requireMeId=true.
  */
 
 export interface SessionLike {
@@ -37,6 +40,8 @@ export type ParticipantKeyResult =
 
 export class ParticipantIdentityService {
   private verified = new Map<string, VerifiedIdentityRecord>();
+  /** First key issued per (event, user) for events without requireMeId; kept in memory like the event state. */
+  private issuedOpenKeys = new Map<string, { participantKey: string; verified: boolean }>();
 
   constructor(
     private readonly deps: {
@@ -127,11 +132,19 @@ export class ParticipantIdentityService {
       }
       return { ok: true, participantKey: this.didKey(eventId, v.identity.didReferenceHash), verified: true };
     }
+    const slot = this.openSlot(eventId, session.userId);
+    const issued = this.issuedOpenKeys.get(slot);
+    if (issued) return { ok: true, ...issued };
     const existing = await this.getVerified(session.userId);
-    if (existing) {
-      return { ok: true, participantKey: this.didKey(eventId, existing.didReferenceHash), verified: true };
-    }
-    return { ok: true, participantKey: this.userKey(eventId, session.userId), verified: false };
+    const fresh = existing
+      ? { participantKey: this.didKey(eventId, existing.didReferenceHash), verified: true }
+      : { participantKey: this.userKey(eventId, session.userId), verified: false };
+    this.issuedOpenKeys.set(slot, fresh);
+    return { ok: true, ...fresh };
+  }
+
+  private openSlot(eventId: string, userId: string): string {
+    return `${eventId}\n${userId}`;
   }
 
   /**
@@ -139,6 +152,10 @@ export class ParticipantIdentityService {
    * an ME ID that is not on file yet. Used by status/list endpoints.
    */
   async peekParticipantKey(userId: string, ev: EventIdentityRule | undefined, eventId: string): Promise<string | undefined> {
+    if (!ev?.requireMeId) {
+      const issued = this.issuedOpenKeys.get(this.openSlot(eventId, userId));
+      if (issued) return issued.participantKey;
+    }
     const existing = await this.getVerified(userId);
     if (existing) return this.didKey(eventId, existing.didReferenceHash);
     if (ev?.requireMeId) return undefined;
